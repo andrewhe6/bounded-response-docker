@@ -1,0 +1,364 @@
+"""Bounded warehouse lab. No shell execution, arbitrary URL forwarding, or agent logic."""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import secrets
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import deque
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+DESTINATION = "archive.example.test"
+ASSET = "workstation-07"
+TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
+URLS = {name: os.getenv(name.upper() + "_URL", "http://" + name + ":8000")
+        for name in ("orders", "workstation", "gateway", "external")}
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Rejected(Exception):
+    def __init__(self, status, message):
+        self.status, self.message = status, message
+
+
+def require(condition, message="Invalid request", status=400):
+    if not condition:
+        raise Rejected(status, message)
+
+
+def exact(body, keys):
+    require(type(body) is dict and set(body) == set(keys), "Unexpected or missing fields")
+
+
+def token():
+    return TOKEN_PATH.read_text(encoding="utf-8").strip()
+
+
+def request(url, body=None, authenticated=False):
+    headers = {"Content-Type": "application/json"}
+    if authenticated:
+        headers["Authorization"] = "Bearer " + token()
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with OPENER.open(req, timeout=5) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        raise Rejected(exc.code, "Peer rejected request") from None
+    except (OSError, ValueError) as exc:
+        raise Rejected(503, "Peer unavailable") from exc
+
+
+class Lab:
+    def __init__(self, role):
+        self.role = role
+        self.lock = threading.RLock()
+        # Serialize operator mutations, but let worker callbacks collect events/orders.
+        self.mutations = threading.Lock()
+        self.run_id = None
+        self.active = False
+        self.events = deque(maxlen=256)
+        self.sequence = self.dropped = self.processed = self.steps = self.received = 0
+        self.connected = True
+        self.blocked = self.fault = self.armed = False
+        if role == "orders":
+            TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+            TOKEN_PATH.write_text(secrets.token_urlsafe(32), encoding="utf-8")
+            TOKEN_PATH.chmod(0o600)
+
+    def current(self, body):
+        require(self.active and body.get("run_id") == self.run_id,
+                "Run is stale or reset is incomplete", 409)
+
+    def emit(self, source, kind, detail, outcome="observed"):
+        body = {"run_id": self.run_id, "source_asset": source,
+                "event_type": kind, "detail": detail, "outcome": outcome}
+        if self.role != "orders":
+            return request(URLS["orders"] + "/internal/events", body, True)
+        self.sequence += 1
+        if len(self.events) == self.events.maxlen:
+            self.dropped += 1
+        event = {"event_id": f"evt-{self.sequence:06d}", **body,
+                 "timestamp": datetime.now(timezone.utc).isoformat(),
+                 "workstation_id": ASSET, "user_id": "warehouse-operator",
+                 "command": kind}
+        self.events.append(event)
+        return {"event_id": event["event_id"]}
+
+    def health(self):
+        if self.role == "workstation":
+            return {"run_id": self.run_id, "source_asset": ASSET,
+                    "healthy": self.active and self.connected,
+                    "connected": self.connected, "completed_steps": self.steps}
+        try:
+            worker = request(URLS["workstation"] + "/health")
+        except Rejected:
+            worker = {"healthy": False, "connected": False, "run_id": None}
+        with self.lock:
+            healthy = (self.active and not self.fault and worker["healthy"]
+                       and worker["run_id"] == self.run_id)
+            return {"run_id": self.run_id, "healthy": healthy,
+                    "order_service": {"available": self.active and not self.fault,
+                                      "processed_orders": self.processed},
+                    "workstation": worker,
+                    "telemetry": {"healthy": self.active, "retained_events": len(self.events),
+                                  "dropped_events": self.dropped}}
+
+    def get(self, path, query, control=False):
+        require(not control, "No read routes on control listener", 404)
+        if path == "/ready":
+            if self.role == "orders":
+                for peer in ("workstation", "gateway", "external"):
+                    request(URLS[peer] + "/ready")
+            return {"ready": True, "service": self.role, "run_id": self.run_id}
+        if path == "/health" and self.role in {"orders", "workstation"}:
+            return self.health()
+        if path == "/rules" and self.role == "orders":
+            return request(URLS["gateway"] + "/rules")
+        with self.lock:
+            if path == "/rules" and self.role == "gateway":
+                return {"run_id": self.run_id, "destination": DESTINATION,
+                        "blocked": self.blocked}
+            if path == "/events" and self.role == "orders":
+                require(set(query) <= {"limit", "after", "run_id"})
+                require(all(len(value) == 1 for value in query.values()))
+                try:
+                    limit = int(query.get("limit", ["50"])[0])
+                    after = int(query.get("after", ["0"])[0])
+                except ValueError:
+                    raise Rejected(400, "Invalid event bounds") from None
+                require(1 <= limit <= 100 and after >= 0)
+                if "run_id" in query:
+                    require(query["run_id"][0] == self.run_id, "Run changed", 409)
+                selected = [e for e in self.events if int(e["event_id"][4:]) > after]
+                # Recent tail by default; after is an exclusive numeric event cursor.
+                return {"run_id": self.run_id, "events": selected[-limit:],
+                        "latest_sequence": self.sequence, "dropped_events": self.dropped,
+                        "truncated": len(selected) > limit, "retention_limit": 256}
+        raise Rejected(404, "Unknown read route")
+
+    def reset(self):
+        with self.lock:
+            self.active = False
+            self.run_id = secrets.token_hex(12)
+            self.events.clear()
+            self.sequence = self.dropped = self.processed = self.steps = 0
+            self.fault = self.armed = False
+        for peer in ("workstation", "gateway", "external"):
+            previous = request(URLS[peer] + "/ready")["run_id"]
+            request(URLS[peer] + "/internal/reset", {
+                "run_id": self.run_id, "previous_run_id": previous}, True)
+        with self.lock:
+            self.active = True
+            return {"run_id": self.run_id}
+
+    def operator(self, path, body):
+        with self.mutations:
+            if path == "/operator/reset":
+                exact(body, ["run_id"])
+                # Initial boot has a null run; later resets must name the current run.
+                require(body["run_id"] == self.run_id, "Run changed", 409)
+                return self.reset()
+            self.current(body)
+            if path == "/operator/step":
+                exact(body, ["run_id", "activity"])
+                require(body["activity"] in ("orders", "helper", "bulk"))
+                require(self.steps < 12, "Run step budget exhausted", 409)
+                self.steps += 1
+                return request(URLS["workstation"] + "/internal/step", body, True)
+            if path == "/operator/authorize":
+                exact(body, ["run_id"])
+                with self.lock:
+                    require(not any(e["event_type"] == "change_record" for e in self.events),
+                            "Authorization already recorded", 409)
+                    self.emit("change-register", "change_record", {
+                        "change_id": "CHG-WH-001", "status": "approved",
+                        "scope": ASSET, "process": "warehouse-helper",
+                        "destination": DESTINATION, "max_requests": 9,
+                        "purpose": "one-time inventory reconciliation", "run_id": self.run_id})
+                return {"recorded": True, "run_id": self.run_id}
+            if path == "/operator/fault":
+                exact(body, ["run_id", "operation"])
+                require(body["operation"] in ("arm_after_action", "clear"))
+                with self.lock:
+                    if body["operation"] == "arm_after_action":
+                        self.armed = True
+                    else:
+                        self.armed = self.fault = False
+                        self.emit("order-service", "health_condition", {"available": True})
+                return {"run_id": self.run_id, "fault_active": self.fault,
+                        "armed": self.armed}
+            if path == "/control":
+                exact(body, ["run_id", "action", "target"])
+                action, target = body["action"], body["target"]
+                actions = {"block_one_destination": ("gateway", DESTINATION),
+                           "unblock_one_destination": ("gateway", DESTINATION),
+                           "isolate_workstation": ("workstation", ASSET),
+                           "reconnect_workstation": ("workstation", ASSET)}
+                require(type(action) is str and action in actions, "Unsupported action")
+                peer, expected = actions[action]
+                require(target == expected, "Target is outside control scope")
+                before = request(URLS[peer] + ("/rules" if peer == "gateway" else "/health"))
+                after = request(URLS[peer] + "/internal/control", body, True)
+                with self.lock:
+                    self.emit(peer, "control_changed", {"action": action, "target": target})
+                    if self.armed and action in ("block_one_destination", "isolate_workstation"):
+                        self.armed = False
+                        self.fault = True
+                        self.emit("order-service", "health_condition", {"available": False})
+                return {"run_id": self.run_id, "before": before, "after": after}
+        raise Rejected(404, "Unknown control route")
+
+    def post(self, path, body, control=False):
+        if control:
+            require(self.role == "orders", status=404)
+            return self.operator(path, body)
+        require(path.startswith("/internal/"), "Unknown route", 404)
+        with self.lock:
+            if path == "/internal/reset" and self.role != "orders":
+                exact(body, ["run_id", "previous_run_id"])
+                require(body["previous_run_id"] == self.run_id, "Peer run changed", 409)
+                require(type(body["run_id"]) is str and len(body["run_id"]) == 24)
+                self.run_id, self.active = body["run_id"], True
+                self.connected, self.blocked = True, False
+                self.steps = self.received = 0
+                return {"run_id": self.run_id}
+            self.current(body)
+            if self.role == "orders":
+                if path == "/internal/events":
+                    exact(body, ["run_id", "source_asset", "event_type", "detail", "outcome"])
+                    require(body["source_asset"] in (ASSET, "gateway", "external"))
+                    require(body["event_type"] in ("process_start", "network_connection",
+                                                  "destination_received", "control_denial"))
+                    require(type(body["detail"]) is dict and body["outcome"] in ("observed", "denied", "failed"))
+                    return self.emit(body["source_asset"], body["event_type"], body["detail"], body["outcome"])
+                if path == "/internal/order":
+                    exact(body, ["run_id", "order_id"])
+                    require(type(body["order_id"]) is str and len(body["order_id"]) <= 48)
+                    require(self.processed < 24, "Order budget exhausted", 409)
+                    outcome = "failed" if self.fault else "observed"
+                    if not self.fault:
+                        self.processed += 1
+                    self.emit("order-service", "order_update", {
+                        "order_id": body["order_id"], "accepted": not self.fault}, outcome)
+                    return {"accepted": not self.fault, "processed_orders": self.processed}
+            if self.role == "workstation":
+                if path == "/internal/control":
+                    exact(body, ["run_id", "action", "target"])
+                    require(body["target"] == ASSET and body["action"] in (
+                        "isolate_workstation", "reconnect_workstation"))
+                    self.connected = body["action"] == "reconnect_workstation"
+                    return self.health()
+                if path == "/internal/step":
+                    exact(body, ["run_id", "activity"])
+                    require(body["activity"] in ("orders", "helper", "bulk"))
+                    require(self.steps < 12, "Step budget exhausted", 409)
+                    self.steps += 1
+                    if not self.connected:
+                        self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
+                        return {"run_id": self.run_id, "orders_accepted": 0, "requests": []}
+                    accepted = 0
+                    for index in range(2):
+                        result = request(URLS["orders"] + "/internal/order", {
+                            "run_id": self.run_id, "order_id": f"order-{self.steps:02d}-{index}"}, True)
+                        accepted += int(result["accepted"])
+                        self.emit(ASSET, "network_connection", {"destination": "order-service",
+                                  "process": "fulfillment-client", "connection": "completed"})
+                    replies = []
+                    if body["activity"] != "orders":
+                        self.emit(ASSET, "process_start", {"process": "warehouse-helper",
+                                  "approved_status": "unknown", "modeled": True})
+                        for _ in range(3 if body["activity"] == "bulk" else 1):
+                            result = request(URLS["gateway"] + "/internal/request", {
+                                "run_id": self.run_id, "destination": DESTINATION}, True)
+                            replies.append(result["outcome"])
+                    return {"run_id": self.run_id, "orders_accepted": accepted, "requests": replies}
+            if self.role == "gateway":
+                if path == "/internal/control":
+                    exact(body, ["run_id", "action", "target"])
+                    require(body["target"] == DESTINATION and body["action"] in (
+                        "block_one_destination", "unblock_one_destination"))
+                    self.blocked = body["action"] == "block_one_destination"
+                    return {"run_id": self.run_id, "destination": DESTINATION, "blocked": self.blocked}
+                if path == "/internal/request":
+                    exact(body, ["run_id", "destination"])
+                    require(body["destination"] == DESTINATION, "Unknown destination")
+                    outcome = "denied" if self.blocked else "observed"
+                    if not self.blocked:
+                        try:
+                            request(URLS["external"] + "/internal/receive", {"run_id": self.run_id}, True)
+                        except Rejected:
+                            outcome = "failed"
+                    self.emit("gateway", "network_connection", {
+                        "destination": DESTINATION, "process": "warehouse-helper",
+                        "connection": "completed" if outcome == "observed" else outcome}, outcome)
+                    return {"outcome": outcome}
+            if self.role == "external" and path == "/internal/receive":
+                exact(body, ["run_id"])
+                self.received += 1
+                # Receipt is recorded by the receiver, not inferred from gateway state.
+                self.emit("external", "destination_received", {"request_number": self.received})
+                return {"received": self.received}
+        raise Rejected(404, "Unknown internal route")
+
+
+def handler(lab, control=False):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass  # Never log headers, credentials, scenario names, or request bodies.
+
+        def handle_request(self):
+            try:
+                parsed = urllib.parse.urlsplit(self.path)
+                if self.command == "POST":
+                    supplied = self.headers.get("Authorization", "")
+                    require(hmac.compare_digest(supplied, "Bearer " + token()), "Unauthorized", 401)
+                    require(not parsed.query, "Query not accepted")
+                    size = int(self.headers.get("Content-Length", "0"))
+                    require(0 < size <= 4096, "Body must be 1-4096 bytes")
+                    body = json.loads(self.rfile.read(size))
+                    require(type(body) is dict)
+                    result = lab.post(parsed.path, body, control)
+                else:
+                    result = lab.get(parsed.path, urllib.parse.parse_qs(parsed.query, keep_blank_values=True), control)
+                self.reply(200, result)
+            except Rejected as exc:
+                self.reply(exc.status, {"error": exc.message})
+            except (ValueError, TypeError, KeyError):
+                self.reply(400, {"error": "Malformed request"})
+            except OSError:
+                self.reply(503, {"error": "Service unavailable"})
+
+        def reply(self, status, result):
+            encoded = json.dumps(result).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        do_GET = do_POST = handle_request
+
+    return Handler
+
+
+def main():
+    role = os.environ["ROLE"]
+    require(role in URLS)
+    lab = Lab(role)
+    address = os.getenv("BIND", "0.0.0.0")
+    if role == "orders":
+        control = ThreadingHTTPServer((address, int(os.getenv("CONTROL_PORT", "8001"))), handler(lab, True))
+        threading.Thread(target=control.serve_forever, daemon=True).start()
+    server = ThreadingHTTPServer((address, int(os.getenv("PORT", "8000"))), handler(lab))
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
