@@ -90,7 +90,7 @@ memory streams; it does **not** test sockets, process boundaries, Docker images,
 networks, or Compose health checks. `--local` launches the four services as
 child processes on temporary loopback ports, then terminates them. **In `warehouse-v1.0.0`,
 `--local` fails** (contract gap F1): the verifying process never receives the
-local peer URLs. The fix is planned for `warehouse-v1.0.1`. Both modes create a temporary
+local peer URLs. `warehouse-v1.0.1` fixes it. Both modes create a temporary
 `warehouse-demo-*` directory in the `warehouse/` folder and remove it on exit. Do
 not treat the in-process result as an end-to-end deployment result.
 

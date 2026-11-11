@@ -14,6 +14,11 @@ repository root: the subtree split of the agent repo's `environments/docker_demo
 | `compose.yaml` | `842aa045aa07ff07a081530e2c5645cdeea3aac1` | `9b42ad6274498d3658de9099d56404be70ee325de69476b3bff2ab7b5d163ffe` |
 | `Dockerfile` | `8b403d86dc98fd1773c395293369f677acf4d9e7` | `af85722c205320e1d4498a76f51a6acdacb76a845bc4fb1584880dc5b3e7c8f0` |
 
+`warehouse-v1.0.1` changes only `verify.py`, with the `--local` fix: git blob
+`6096414e63c0eff8c8d4bf4597b0428c57448feb`, SHA-256 (LF)
+`66ca55009f866578caacd2f26f40a1d0cf50e9f26b2c1f56de65df1728bc8e53`. The services are
+unchanged.
+
 **Line endings.** This repo's `.gitattributes` gives every checkout LF line endings, so the SHA-256
 column holds for any clone. The P0.5 draft of this table, and the W01–W09 evidence manifest, list
 SHA-256 values of a Windows checkout with `core.autocrlf=true` (CRLF bytes) of the same git blobs,
@@ -257,7 +262,7 @@ agent's reviewed policy `POL-WH-RESPONSE`.
 | — | `/events` is a tail with 256-event retention | Fail closed on `truncated`, `dropped_events` or gaps |
 | — | `/control` has no operation ID | Reconcile a lost response by event plus read-back; never resend blindly |
 | — | One credential for all routes | Replaced by scoped identities in `warehouse-v1.1.0` (P4.6) |
-| F1 | `verify.py --local` mode fails | Fix planned for `warehouse-v1.0.1`; Docker and in-process modes pass |
+| F1 | `verify.py --local` mode fails | Fixed in `warehouse-v1.0.1`; in `warehouse-v1.0.0` only the Docker and in-process modes pass |
 
 ## Files
 
