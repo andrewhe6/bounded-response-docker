@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:v1:operator",
+  "$id": "urn:bounded-response-docker:warehouse:v1:operator",
   "title": "Trusted-operator routes on the control listener",
   "description": "Request and 200 response bodies for POST /operator/step, /operator/reset, /operator/authorize and /operator/fault. These belong to the trusted operator harness. The agent may send only step, and only as a verification probe with activity 'helper' or 'orders'.",
   "$defs": {

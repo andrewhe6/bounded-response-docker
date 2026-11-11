@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:v1:control",
+  "$id": "urn:bounded-response-docker:warehouse:v1:control",
   "title": "POST /control on the control listener",
   "description": "Validate a request body against #/$defs/request and a 200 body against #/$defs/response. Only the four exact action/target pairs exist. A 200 reports the peer's state before and after; it is not a verified outcome, and a request that leaves the state unchanged still returns 200 and emits control_changed.",
   "$defs": {

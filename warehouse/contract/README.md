@@ -2,11 +2,11 @@
 
 **Status: draft for review, 2026-11-09; copied into this repo in P1.2, 2026-11-10.** This describes
 the lab exactly as it behaves today, with no behavior change. The lab code it describes is this
-repository's root at lab commit `6ac60db`. That commit is the subtree split of the agent repo's
-`environments/docker_demo/` at agent commit `cb27139`, the code that produced evidence W01–W09. Agent
-commit `1999025` has the same files.
+repository's `warehouse/` folder. Its files come from lab commit `6ac60db`, where they sat at the
+repository root: the subtree split of the agent repo's `environments/docker_demo/` at agent commit
+`cb27139`, the code that produced evidence W01–W09. Agent commit `1999025` has the same files.
 
-| File | Git blob | SHA-256 (LF) |
+| File in `warehouse/` | Git blob | SHA-256 (LF) |
 | --- | --- | --- |
 | `service.py` | `81d1e1ddfae439590cf26239f6c62750c5587e37` | `8622f3e15bf6fad318a8581351ba0ea8abc4b972dd42632554e37866694d2b03` |
 | `demo.py` | `d1ae7c69c2d08c61ab81726f1e63692311375c34` | `b0f46164c371c12891aa3e09f4b5fafd6655dd2dada516d0d4474c5842ffabad` |
@@ -19,11 +19,11 @@ column holds for any clone. The P0.5 draft of this table, and the W01–W09 evid
 SHA-256 values of a Windows checkout with `core.autocrlf=true` (CRLF bytes) of the same git blobs,
 for example `fe4575bb…506d` for `service.py`. Python reads both forms the same way.
 
-This folder is the lab's own copy of the contract, released with lab `v1.0.0`. The agent vendors it
+This folder is the lab's own copy of the contract, released with `warehouse-v1.0.0`. The agent vendors it
 under `integrations/warehouse/contract/` (P1.3).
 
 **Version detection.** v1 reports no version. A consumer recognizes v1 by the exact key sets of
-`/health`, `/rules` and `/events` (see the schemas). Lab `v1.1.0` (P4.6) adds `contract_version`
+`/health`, `/rules` and `/events` (see the schemas). `warehouse-v1.1.0` (P4.6) adds `contract_version`
 to `/ready` only and leaves the other key sets unchanged.
 
 ## Listeners
@@ -41,7 +41,7 @@ calls them.
 
 **Credential.** The coordinator writes one random token to `/state/control-token` (mode 600, in the
 `runtime` volume) at boot, and a coordinator restart rotates it. The same token authorizes control,
-operator and peer routes. Lab `v1.1.0` (P4.6) replaces it with separate identities for the adapter,
+operator and peer routes. `warehouse-v1.1.0` (P4.6) replaces it with separate identities for the adapter,
 the operator and peers.
 
 ## Rules for every request
@@ -256,8 +256,8 @@ agent's reviewed policy `POL-WH-RESPONSE`.
 | G4 | Errors are free text | Classify by exact message |
 | — | `/events` is a tail with 256-event retention | Fail closed on `truncated`, `dropped_events` or gaps |
 | — | `/control` has no operation ID | Reconcile a lost response by event plus read-back; never resend blindly |
-| — | One credential for all routes | Replaced by scoped identities in `v1.1.0` (P4.6) |
-| F1 | `verify.py --local` mode fails | Fix planned for lab `v1.0.1`; Docker and in-process modes pass |
+| — | One credential for all routes | Replaced by scoped identities in `warehouse-v1.1.0` (P4.6) |
+| F1 | `verify.py --local` mode fails | Fix planned for `warehouse-v1.0.1`; Docker and in-process modes pass |
 
 ## Files
 
@@ -290,4 +290,4 @@ the same git blobs; see Line endings above) and exercised through every route. T
 Twelve event variants were observed live. The gateway `failed` connection, which needs a stopped
 receiver, and the unreachable-workstation form of `/health` are documented from the code only.
 Three hand-made invalid bodies were rejected as expected. The validation script was not committed.
-Lab `v1.0.0` adds no contract test; the agent's P1.3 adds a hash-match test for its vendored copy.
+`warehouse-v1.0.0` adds no contract test; the agent's P1.3 adds a hash-match test for its vendored copy.

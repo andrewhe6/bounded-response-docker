@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:v1:health",
+  "$id": "urn:bounded-response-docker:warehouse:v1:health",
   "title": "GET /health, 200 response",
   "description": "Aggregate mission health. healthy is true only when the run is active, no order fault is active, and the workstation is healthy on the same run. When the coordinator cannot reach the workstation, workstation takes the three-field unreachable form.",
   "type": "object",

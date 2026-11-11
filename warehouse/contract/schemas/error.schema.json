@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:v1:error",
+  "$id": "urn:bounded-response-docker:warehouse:v1:error",
   "title": "Error body for every non-200 JSON response",
   "description": "The message is free text from a fixed set; classify by HTTP status plus the exact message. Peer messages carry the status the peer returned. An unsupported HTTP method gets a 501 with an HTML body, outside this schema.",
   "type": "object",

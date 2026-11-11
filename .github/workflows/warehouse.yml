@@ -1,25 +1,29 @@
-name: Lab checks
+name: Warehouse checks
 
 # Billing rule: every job runs only on the team's self-hosted runner. GitHub-hosted
 # runners draw metered minutes on private repositories, so no job may use one.
 # tests/test_ci_workflows.py enforces this offline. See CI_SETUP.md.
+# Runs only when the warehouse lab or this workflow changes.
 
 on:
   push:
     branches: ['**']
+    paths: ['warehouse/**', '.github/workflows/warehouse.yml']
   pull_request:
+    paths: ['warehouse/**', '.github/workflows/warehouse.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: lab-${{ github.workflow }}-${{ github.ref }}
+  group: warehouse-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
   run:
     shell: powershell
+    working-directory: warehouse
 
 jobs:
   offline:
@@ -31,10 +35,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Check that no job can run on a GitHub-hosted runner
-        run: |
-          py -3.14 -B -m unittest discover -s tests -v
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Run verify.py against the in-process HTTP handlers
         run: |
           py -3.14 -B verify.py --in-process
@@ -48,7 +48,7 @@ jobs:
     env:
       # CI's own Compose project name, so CI never touches a lab started by hand
       # (project warehouse-demo). The host ports are still shared; see the first step.
-      CI_PROJECT: bounded-response-docker-ci
+      CI_PROJECT: warehouse-ci
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

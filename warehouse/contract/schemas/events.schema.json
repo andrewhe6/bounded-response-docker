@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:v1:events",
+  "$id": "urn:bounded-response-docker:warehouse:v1:events",
   "title": "GET /events, 200 response",
   "description": "The newest `limit` retained events with a sequence greater than `after`, in ascending order. This is a tail, not a page: events between `after` and the returned tail are omitted when truncated is true, and `after` cannot recover them. Every event's run_id equals the envelope's run_id, sequences are strictly increasing, and command always equals event_type; JSON Schema cannot express those cross-field rules, so consumers check them.",
   "type": "object",
