@@ -216,7 +216,7 @@ Read evidence on port 8765:
 
 | Method/path | Result |
 | --- | --- |
-| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached |
+| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `peers` gives each peer's run ID (null after a peer restart until reset) |
 | `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard |
 | `GET /health` | Neutral run ID, aggregate mission health, order availability/count, workstation connectivity/steps, telemetry retention/drop counts |
 | `GET /rules` | Neutral run ID, exact destination, blocked boolean |
@@ -281,12 +281,18 @@ Only these exact response-control pairs are accepted:
 For example, `/control` accepts
 `{"run_id":"<current id>","action":"block_one_destination","target":"archive.example.test"}`.
 It returns the run ID and observed `before`/`after` control state, not a verified
-mission outcome. Controls set the requested state idempotently. Operator
+mission outcome. `/control` and `/operator/step` responses also include
+`event_sequence: {"after": n, "last": m}`: events with sequence greater than `n`
+and at most `m` were produced by that call. Controls set the requested state idempotently. Operator
 mutations and response controls are serialized; peer callbacks use a separate
 event-state lock. Failed/timeout requests can have partial effects: inspect
 rules and health before retrying. Unknown fields/actions/targets are rejected
 (400), missing/wrong credentials are rejected (401), stale runs or exhausted
-budgets are rejected (409). Internal authenticated peer routes are for the
+budgets are rejected (409). Error bodies carry `error` text and a machine-readable
+`code` (for example `run_stale`, `run_changed`, `step_budget_exhausted`,
+`target_out_of_scope`, `unsupported_action`, `unauthorized`). A failure inside a
+peer chain uses `peer_rejected` or `peer_unavailable` with `peer` (the service
+that failed) and `cause` (its code). Internal authenticated peer routes are for the
 lab's own services only and are not part of the API.
 
 ## Credential

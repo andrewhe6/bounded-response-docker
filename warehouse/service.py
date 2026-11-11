@@ -22,14 +22,20 @@ URLS = {name: os.getenv(name.upper() + "_URL", "http://" + name + ":8000")
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+CODES = {400: "invalid_request", 401: "unauthorized", 404: "not_found", 409: "conflict",
+         503: "unavailable"}
+
+
 class Rejected(Exception):
-    def __init__(self, status, message):
+    # code is machine-readable; peer and cause name the service and code where a chain failed.
+    def __init__(self, status, message, code=None, peer=None, cause=None):
         self.status, self.message = status, message
+        self.code, self.peer, self.cause = code or CODES.get(status, "invalid_request"), peer, cause
 
 
-def require(condition, message="Invalid request", status=400):
+def require(condition, message="Invalid request", status=400, code=None):
     if not condition:
-        raise Rejected(status, message)
+        raise Rejected(status, message, code)
 
 
 def exact(body, keys):
@@ -50,9 +56,19 @@ def request(url, body=None, authenticated=False):
         with OPENER.open(req, timeout=5) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
-        raise Rejected(exc.code, "Peer rejected request") from None
+        try:
+            detail = json.load(exc)
+        except ValueError:
+            detail = {}
+        detail = detail if type(detail) is dict else {}
+        raise Rejected(exc.code, "Peer rejected request", "peer_rejected",
+                       detail.get("peer") or peer_name(url), detail.get("cause") or detail.get("code")) from None
     except (OSError, ValueError) as exc:
-        raise Rejected(503, "Peer unavailable") from exc
+        raise Rejected(503, "Peer unavailable", "peer_unavailable", peer_name(url)) from exc
+
+
+def peer_name(url):
+    return next((name for name, base in URLS.items() if url.startswith(base + "/")), None)
 
 
 class Lab:
@@ -74,7 +90,7 @@ class Lab:
 
     def current(self, body):
         require(self.active and body.get("run_id") == self.run_id,
-                "Run is stale or reset is incomplete", 409)
+                "Run is stale or reset is incomplete", 409, "run_stale")
 
     def emit(self, source, kind, detail, outcome="observed"):
         body = {"run_id": self.run_id, "source_asset": source,
@@ -113,10 +129,12 @@ class Lab:
     def get(self, path, query, control=False):
         require(not control, "No read routes on control listener", 404)
         if path == "/ready":
+            result = {"ready": True, "service": self.role, "run_id": self.run_id}
             if self.role == "orders":
-                for peer in ("workstation", "gateway", "external"):
-                    request(URLS[peer] + "/ready")
-            return {"ready": True, "service": self.role, "run_id": self.run_id}
+                # Each peer's run ID exposes a restarted (inactive) peer that still answers.
+                result["peers"] = {peer: request(URLS[peer] + "/ready")["run_id"]
+                                   for peer in ("workstation", "gateway", "external")}
+            return result
         if path == "/health" and self.role in {"orders", "workstation"}:
             return self.health()
         if path == "/rules" and self.role == "orders":
@@ -135,7 +153,7 @@ class Lab:
                     raise Rejected(400, "Invalid event bounds") from None
                 require(1 <= limit <= 100 and after >= 0)
                 if "run_id" in query:
-                    require(query["run_id"][0] == self.run_id, "Run changed", 409)
+                    require(query["run_id"][0] == self.run_id, "Run changed", 409, "run_changed")
                 selected = [e for e in self.events if int(e["event_id"][4:]) > after]
                 # Recent tail by default; after is an exclusive numeric event cursor.
                 return {"run_id": self.run_id, "events": selected[-limit:],
@@ -163,15 +181,20 @@ class Lab:
             if path == "/operator/reset":
                 exact(body, ["run_id"])
                 # Initial boot has a null run; later resets must name the current run.
-                require(body["run_id"] == self.run_id, "Run changed", 409)
+                require(body["run_id"] == self.run_id, "Run changed", 409, "run_changed")
                 return self.reset()
             self.current(body)
             if path == "/operator/step":
                 exact(body, ["run_id", "activity"])
                 require(body["activity"] in ("orders", "helper", "bulk"))
-                require(self.steps < 12, "Run step budget exhausted", 409)
+                require(self.steps < 12, "Run step budget exhausted", 409, "step_budget_exhausted")
                 self.steps += 1
-                return request(URLS["workstation"] + "/internal/step", body, True)
+                with self.lock:
+                    start = self.sequence
+                result = request(URLS["workstation"] + "/internal/step", body, True)
+                with self.lock:
+                    # Events with start < sequence <= last were produced by this step.
+                    return {**result, "event_sequence": {"after": start, "last": self.sequence}}
             if path == "/operator/authorize":
                 exact(body, ["run_id"])
                 with self.lock:
@@ -201,18 +224,21 @@ class Lab:
                            "unblock_one_destination": ("gateway", DESTINATION),
                            "isolate_workstation": ("workstation", ASSET),
                            "reconnect_workstation": ("workstation", ASSET)}
-                require(type(action) is str and action in actions, "Unsupported action")
+                require(type(action) is str and action in actions, "Unsupported action",
+                        code="unsupported_action")
                 peer, expected = actions[action]
-                require(target == expected, "Target is outside control scope")
+                require(target == expected, "Target is outside control scope", code="target_out_of_scope")
                 before = request(URLS[peer] + ("/rules" if peer == "gateway" else "/health"))
                 after = request(URLS[peer] + "/internal/control", body, True)
                 with self.lock:
+                    start = self.sequence
                     self.emit(peer, "control_changed", {"action": action, "target": target})
                     if self.armed and action in ("block_one_destination", "isolate_workstation"):
                         self.armed = False
                         self.fault = True
                         self.emit("order-service", "health_condition", {"available": False})
-                return {"run_id": self.run_id, "before": before, "after": after}
+                    return {"run_id": self.run_id, "before": before, "after": after,
+                            "event_sequence": {"after": start, "last": self.sequence}}
         raise Rejected(404, "Unknown control route")
 
     def post(self, path, body, control=False):
@@ -223,7 +249,7 @@ class Lab:
         with self.lock:
             if path == "/internal/reset" and self.role != "orders":
                 exact(body, ["run_id", "previous_run_id"])
-                require(body["previous_run_id"] == self.run_id, "Peer run changed", 409)
+                require(body["previous_run_id"] == self.run_id, "Peer run changed", 409, "peer_run_changed")
                 require(type(body["run_id"]) is str and len(body["run_id"]) == 24)
                 self.run_id, self.active = body["run_id"], True
                 self.connected, self.blocked = True, False
@@ -258,7 +284,7 @@ class Lab:
                 if path == "/internal/step":
                     exact(body, ["run_id", "activity"])
                     require(body["activity"] in ("orders", "helper", "bulk"))
-                    require(self.steps < 12, "Step budget exhausted", 409)
+                    require(self.steps < 12, "Step budget exhausted", 409, "step_budget_exhausted")
                     self.steps += 1
                     if not self.connected:
                         self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
@@ -329,11 +355,13 @@ def handler(lab, control=False):
                     result = lab.get(parsed.path, urllib.parse.parse_qs(parsed.query, keep_blank_values=True), control)
                 self.reply(200, result)
             except Rejected as exc:
-                self.reply(exc.status, {"error": exc.message})
+                error = {"error": exc.message, "code": exc.code}
+                error.update({k: v for k, v in (("peer", exc.peer), ("cause", exc.cause)) if v})
+                self.reply(exc.status, error)
             except (ValueError, TypeError, KeyError):
-                self.reply(400, {"error": "Malformed request"})
+                self.reply(400, {"error": "Malformed request", "code": "malformed_request"})
             except OSError:
-                self.reply(503, {"error": "Service unavailable"})
+                self.reply(503, {"error": "Service unavailable", "code": "unavailable"})
 
         def reply(self, status, result):
             encoded = json.dumps(result).encode()
