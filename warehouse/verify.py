@@ -25,18 +25,21 @@ def verify():
     client.ready()
     print("PASS: all four service readiness routes")
 
-    def rejected(operation, status):
+    def rejected(operation, status, code=None):
         try:
             operation()
         except Rejected as exc:
             check(exc.status == status, f"Expected {status}, got {exc.status}")
+            check(code is None or code in (exc.code, exc.cause), f"Expected {code}, got {exc.code}/{exc.cause}")
         else:
             raise AssertionError(f"Expected rejection {status}")
 
-    rejected(lambda: request(client.control_url + "/operator/reset", {"run_id": None}), 401)
+    rejected(lambda: request(client.control_url + "/operator/reset", {"run_id": None}), 401, "unauthorized")
     rejected(lambda: request(client.read_url + "/control", {}, True), 404)
     client.scenario("normal", 0)
     health = client.read("/health")
+    check(client.read("/ready")["peers"] == dict.fromkeys(("workstation", "gateway", "external"),
+                                                          health["run_id"]), "Peer run IDs not reported")
     events = client.read("/events?limit=100")["events"]
     check(health["healthy"] and health["order_service"]["processed_orders"] == 6, "Normal orders")
     check(any(e["event_type"] == "order_update" for e in events), "Missing order events")
@@ -55,19 +58,22 @@ def verify():
     check(len({e["event_id"] for e in events}) == len(events), "Duplicate IDs")
     check(all(e["run_id"] == run for e in events), "Mixed run IDs")
     check(client.read("/events?limit=100") == evidence, "Unstable event reads")
-    rejected(lambda: client.read("/events?limit=101"), 400)
+    rejected(lambda: client.read("/events?limit=101"), 400, "invalid_request")
     rejected(lambda: client.mutate("/control", {"run_id": run, "action": "block_one_destination",
-                                              "target": "other.test"}), 400)
+                                              "target": "other.test"}), 400, "target_out_of_scope")
     rejected(lambda: client.mutate("/control", {"run_id": run, "action": "arbitrary",
-                                              "target": DESTINATION}), 400)
+                                              "target": DESTINATION}), 400, "unsupported_action")
     print("PASS: distinguishable process/network evidence, receipts, stable IDs, no verdict labels")
 
-    client.control("block_one_destination")
+    control = client.control("block_one_destination")
+    check(control["event_sequence"]["last"] == control["event_sequence"]["after"] + 1, "Control event range")
     check(client.read("/rules")["blocked"], "Rule not applied")
     before = client.read("/health")["order_service"]["processed_orders"]
     cursor = client.read("/events?limit=1")["latest_sequence"]
     result = client.step("helper")
     after_events = client.read(f"/events?limit=100&after={cursor}&run_id={run}")["events"]
+    check(result["event_sequence"] == {"after": cursor, "last": int(after_events[-1]["event_id"][4:])},
+          "Step event range")
     check(result["requests"] == ["denied"], "Block did not deny fresh request")
     check(any(e["outcome"] == "denied" and e["detail"].get("destination") == DESTINATION
               for e in after_events), "Denial not logged")
@@ -91,9 +97,9 @@ def verify():
     check(client.read("/events")["events"] == [], "Events leaked through reset")
     check(client.read("/health")["order_service"]["processed_orders"] == 0, "Counts leaked")
     check(client.read("/health")["healthy"] and not client.read("/rules")["blocked"], "Controls leaked")
-    rejected(lambda: client.step("helper", run), 409)
-    rejected(lambda: client.control("block_one_destination", run), 409)
-    rejected(lambda: client.read(f"/events?run_id={run}"), 409)
+    rejected(lambda: client.step("helper", run), 409, "run_stale")
+    rejected(lambda: client.control("block_one_destination", run), 409, "run_stale")
+    rejected(lambda: client.read(f"/events?run_id={run}"), 409, "run_changed")
     rejected(lambda: request(client.read_url + "/internal/events", {
         "run_id": run, "source_asset": "gateway", "event_type": "network_connection",
         "detail": {"destination": DESTINATION}, "outcome": "observed"}, True), 409)
@@ -144,7 +150,7 @@ def verify():
         client.step("bulk")
     bounded = client.read("/events?limit=5")
     check(len(bounded["events"]) == 5 and bounded["truncated"], "Unbounded event read")
-    rejected(lambda: client.step(), 409)
+    rejected(lambda: client.step(), 409, "step_budget_exhausted")
     client.reset()
     print("PASS: bounded reads and step budget; final state reset")
 
@@ -184,7 +190,10 @@ def in_process_services():
             status = int(head.split(b" ")[1])
             result = json.loads(data)
             if status != 200:
-                raise service.Rejected(status, result.get("error", "Rejected"))
+                # Mirror service.request: keep the peer and root-cause code of a rejected chain.
+                raise service.Rejected(status, result.get("error", "Rejected"), "peer_rejected",
+                                       result.get("peer") or (role if parsed.hostname in labs else None),
+                                       result.get("cause") or result.get("code"))
             return result
 
         service.request = transport

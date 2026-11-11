@@ -1,0 +1,32 @@
+PASS: this branch's verify.py already has the --local fix
+  [--in-process] PASS: all four service readiness routes
+  [--in-process] PASS: normal run processes six orders and emits evidence
+  [--in-process] PASS: distinguishable process/network evidence, receipts, stable IDs, no verdict labels
+  [--in-process] PASS: scoped block logs denial, preserves orders, reversal restores delivery
+  [--in-process] PASS: isolation observable; reset clears counts/events/controls/fault arm; stale writes rejected
+  [--in-process] PASS: benign bulk has run/process/asset/destination-scoped authorization and nine receipts
+  [--in-process] PASS: separate post-response fault visible; reversal preserves fault; explicit clear restores orders
+  [--in-process] PASS: bounded reads and step budget; final state reset
+PASS: proposal verify.py --in-process passes
+  [--local] PASS: all four service readiness routes
+  [--local] PASS: normal run processes six orders and emits evidence
+  [--local] PASS: distinguishable process/network evidence, receipts, stable IDs, no verdict labels
+  [--local] PASS: scoped block logs denial, preserves orders, reversal restores delivery
+  [--local] PASS: isolation observable; reset clears counts/events/controls/fault arm; stale writes rejected
+  [--local] PASS: benign bulk has run/process/asset/destination-scoped authorization and nine receipts
+  [--local] PASS: separate post-response fault visible; reversal preserves fault; explicit clear restores orders
+  [--local] PASS: bounded reads and step budget; final state reset
+PASS: proposal verify.py --local passes
+PASS: G1 /ready reports every peer bound to the current run
+PASS: G2 /control returns the exact range of the events it produced
+PASS: G2 /operator/step returns the exact range of the probe's events
+PASS: G4 /control rejection carries code run_stale
+PASS: G4 /control rejection carries code target_out_of_scope
+PASS: G4 /control rejection carries code unsupported_action
+PASS: G4 /control rejection carries code unauthorized
+PASS: G4 stale event read carries code run_changed
+PASS: G1 a restarted receiver is visible in /ready
+PASS: G1 a restarted gateway is visible in /ready
+PASS: G4 a probe rejected deep in the chain names the gateway and its cause
+PASS: G4 an unreachable gateway is named in the error
+All proposed lab changes validated.
