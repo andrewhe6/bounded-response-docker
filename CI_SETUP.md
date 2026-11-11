@@ -14,8 +14,8 @@ run on a GitHub-hosted runner.
 - Self-hosted runners don't use those minutes. GitHub announced a per-minute
   platform fee for self-hosted runners on private repositories, then postponed
   it in December 2025. If that fee comes back, revisit this decision.
-- The Docker job needs Docker anyway, and Docker Desktop on the team's laptops
-  already runs the lab.
+- The Docker jobs need Docker anyway, and Docker Desktop on the team's laptops
+  already runs the apps.
 
 ## The rule
 
@@ -32,18 +32,19 @@ run on a GitHub-hosted runner.
 
 ## What CI runs
 
-The workflow is [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs
-on every push, every pull request, and on demand.
+Each workflow in `.github/workflows/` covers the whole repository or one app.
+All of them also run on demand.
 
-| Job | Steps |
-| --- | --- |
-| `offline` (no Docker) | The billing guard above, then `verify.py --in-process` with Python 3.14 |
-| `docker` (after `offline`) | Checks that the Docker engine is up and ports 8765/8766 are free, then `docker compose` `config --quiet`, `build`, `up -d --wait`, `exec orders python demo.py ready` and `reset`, `exec orders python verify.py`, and always `down --volumes` |
+| Workflow | Runs on | Jobs |
+| --- | --- | --- |
+| [`repo.yml`](.github/workflows/repo.yml) | Every push and pull request | `billing-guard`: the check above |
+| [`warehouse.yml`](.github/workflows/warehouse.yml) | Changes under `warehouse/` | `offline` (no Docker): `verify.py --in-process` with Python 3.14. `docker` (after `offline`): checks that the Docker engine is up and ports 8765/8766 are free, then `docker compose` `config --quiet`, `build`, `up -d --wait`, `exec orders python demo.py ready` and `reset`, `exec orders python verify.py`, and always `down --volumes` |
+| `orders.yml` | Changes under `orders/` | Added with the orders app |
 
-The Docker job uses its own Compose project, `bounded-response-docker-ci`, so it
-never stops or deletes a lab you started by hand (project `warehouse-demo`). The
-host ports are shared, though: if your lab is running, the job fails at once with
-a message saying so, and leaves your lab alone.
+The warehouse Docker job runs in `warehouse/` with its own Compose project,
+`warehouse-ci`, so it never stops or deletes a lab you started by hand (project
+`warehouse-demo`). The host ports are shared, though: if your lab is running,
+the job fails at once with a message saying so, and leaves your lab alone.
 
 No job needs a secret. The checkout doesn't keep the GitHub token
 (`persist-credentials: false`).
@@ -53,16 +54,18 @@ No job needs a secret. The checkout doesn't keep the GitHub token
 - Windows 10 or 11, x64. The workflow runs its steps in Windows PowerShell 5.1,
   which Windows includes.
 - Python 3.14 through the `py` launcher. Check with `py -3.14 --version`.
-- Docker Desktop with Linux containers. It must be running while the Docker job
+- Docker Desktop with Linux containers. It must be running while a Docker job
   runs.
-- Host ports 127.0.0.1:8765 and 127.0.0.1:8766 free while the Docker job runs.
+- Host ports 127.0.0.1:8765 and 127.0.0.1:8766 free while the warehouse Docker
+  job runs.
 
 ## Register the runner (one time)
 
 Only a repository **admin** can register a runner. On a personal-account
 repository, that is the owner. A runner serves exactly one repository, so this
 repo needs its own runner, even on a machine that already runs one for the agent
-repository.
+repository. That one runner serves both apps' workflows; it runs one job at a
+time.
 
 1. On GitHub, open the repository's **Settings → Actions → Runners → New
    self-hosted runner** and choose **Windows**, **x64**. The page shows the
@@ -107,8 +110,8 @@ repository.
    The repository's **Settings → Actions → Runners** page should now list it as
    **Idle**, with the labels `self-hosted`, `Windows`, `X64` and
    `bounded-response`.
-6. Push a branch or use **Actions → Lab checks → Run workflow** to check that
-   both jobs pass.
+6. Push a branch, or use **Actions → Repo checks** and **Actions → Warehouse
+   checks → Run workflow**, to check that every job passes.
 
 The agent repository's runner uses `actions/runner` v2.338.2, installed the same
 way in `C:\actions-runner\bounded-response-agent`.
@@ -122,12 +125,12 @@ way in `C:\actions-runner\bounded-response-agent`.
 - **Start at logon (optional):** put a shortcut to `run.cmd` in the Windows
   Startup folder (`shell:startup`), with its working directory set to the
   install directory and its window set to minimized.
-- Start Docker Desktop before pushing, or the Docker job fails with "The Docker
+- Start Docker Desktop before pushing, or a Docker job fails with "The Docker
   engine is not reachable".
-- Stop a lab you started by hand (`docker compose down`, from the repository
-  root) before CI's Docker job runs.
-- If a cancelled run leaves CI containers behind, remove only CI's project:
-  `docker compose -p bounded-response-docker-ci down --volumes`.
+- Stop a warehouse lab you started by hand (`docker compose down`, from
+  `warehouse/`) before CI's warehouse Docker job runs.
+- If a cancelled run leaves CI containers behind, remove only CI's project,
+  from `warehouse/`: `docker compose -p warehouse-ci down --volumes`.
 
 ## A $0 backstop
 
@@ -146,8 +149,9 @@ can't create a charge. The budget covers every repository in the account.
   machine.
 - The runner's own credentials live in its install directory, never in a
   repository.
-- The Docker job starts the lab's containers on your machine. They publish only
-  loopback ports, mount no Docker socket or host directory, and run unprivileged.
+- The Docker jobs start the apps' containers on your machine. The warehouse lab's
+  publish only loopback ports, mount no Docker socket or host directory, and run
+  unprivileged.
 
 ## Remove the runner
 
