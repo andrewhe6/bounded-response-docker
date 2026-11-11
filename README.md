@@ -1,0 +1,107 @@
+# bounded-response-docker
+
+A small Docker lab that simulates a warehouse order workflow. It is the
+reference environment for the Bounded Response Agent course project. The lab
+runs no agent and no model; it produces evidence and accepts a few fixed
+controls. Python standard library only.
+
+## Quick start
+
+You need Docker Desktop running Linux containers, with ports 8765 and 8766
+free. The commands are for PowerShell; the `docker compose` lines work in any
+shell.
+
+```powershell
+git clone https://github.com/andrewhe6/bounded-response-docker.git
+Set-Location bounded-response-docker
+docker compose up -d --build --wait --wait-timeout 90
+docker compose exec -T orders python verify.py
+```
+
+`verify.py` resets the lab, checks every behavior, prints one `PASS` line per
+group, and exits nonzero on any failure. Then prepare a run and look at its
+evidence:
+
+```powershell
+docker compose exec -T orders python demo.py scenario suspicious
+docker compose exec -T orders python demo.py events --limit 100
+```
+
+Stop the lab and delete its state with `docker compose down --volumes`.
+
+## Use it with the agent
+
+Leave the lab running and follow the Quick start in the
+[agent repository](https://github.com/andrewhe6/bounded-response-agent). The
+agent reads the evidence API on port 8765 and applies an approved control
+inside the `orders` container. Notes for agent developers are in the agent
+repository's
+[docs/warehouse-integration.md](https://github.com/andrewhe6/bounded-response-agent/blob/main/docs/warehouse-integration.md).
+
+## Operator commands
+
+Run these from the repository root as `docker compose exec -T orders python
+demo.py <command>`:
+
+| Command | What it does |
+| --- | --- |
+| `scenario normal`, `suspicious`, `benign_bulk`, `verification_failure` | Starts a new run and performs three steps of that kind |
+| `step orders`, `step helper`, `step bulk` | Performs one more step |
+| `control block_one_destination`, `unblock_one_destination` | Blocks or unblocks the one external destination |
+| `control isolate_workstation`, `reconnect_workstation` | Isolates or reconnects the workstation |
+| `fault clear` | Clears an injected order-service fault |
+| `ready`, `health`, `rules`, `events --limit 100` | Reads the lab's state |
+| `reset` | Starts a new, empty run |
+
+A run allows at most 12 steps. After any container restart, run `reset`.
+
+## Checks without Docker
+
+From the repository root, with Python 3.14:
+
+```powershell
+py -3.14 -B verify.py --in-process
+```
+
+This runs the same assertions against the real HTTP handlers in memory, so it
+doesn't test sockets, images or networks. `verify.py --local` starts the
+services as local processes instead; it fails in v1.0.0 (contract gap F1), and
+the fix is planned for v1.0.1. CI runs both the Docker and the in-process checks
+on a self-hosted runner; see [CI_SETUP.md](CI_SETUP.md).
+
+## How it works
+
+Four containers share one image:
+
+| Service | Role |
+| --- | --- |
+| `workstation` | Submits orders; optionally runs a modeled helper task that contacts `archive.example.test` |
+| `orders` | Processes orders, collects events, reports mission health, and accepts controls |
+| `gateway` | Forwards requests to the one fixed destination, and applies the allow/deny rule |
+| `external` | A harmless receiver that records each receipt |
+
+- Only `orders` publishes ports, both on loopback: **8765** for reads
+  (`/ready`, `/events`, `/health`, `/rules`, no credential) and **8766** for
+  authenticated controls and operator actions. The full API is in
+  [contract/](contract/README.md).
+- The control credential is generated at boot inside the lab's volume and
+  rotates on restart. It never leaves the containers or appears in the read API.
+- Every change is bound to a random run ID. A reset starts a new run, and a
+  request naming an old run is rejected.
+- Containers run unprivileged, with read-only filesystems, no Docker socket
+  and no host mounts. Nothing on the host changes.
+
+## Limitations
+
+- Process telemetry is modeled application evidence, not kernel tracing.
+- State is in memory; the event log keeps the newest 256 events.
+- This is a single-operator teaching lab, not a firewall, an isolation
+  mechanism or a production server.
+
+## More documentation
+
+- [docs/lab-guide.md](docs/lab-guide.md): detailed operating notes,
+  walkthroughs and API summary.
+- [contract/README.md](contract/README.md): the warehouse API v1 specification.
+- [CI_SETUP.md](CI_SETUP.md): setting up free, self-hosted CI.
+- [CHANGELOG.md](CHANGELOG.md): releases.

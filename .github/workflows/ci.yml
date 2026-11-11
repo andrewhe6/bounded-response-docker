@@ -1,0 +1,107 @@
+name: Lab checks
+
+# Billing rule: every job runs only on the team's self-hosted runner. GitHub-hosted
+# runners draw metered minutes on private repositories, so no job may use one.
+# tests/test_ci_workflows.py enforces this offline. See CI_SETUP.md.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  offline:
+    name: No Docker / Python 3.14
+    runs-on: [self-hosted, bounded-response]
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check that no job can run on a GitHub-hosted runner
+        run: |
+          py -3.14 -B -m unittest discover -s tests -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run verify.py against the in-process HTTP handlers
+        run: |
+          py -3.14 -B verify.py --in-process
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  docker:
+    name: Docker Compose / verify.py
+    needs: offline
+    runs-on: [self-hosted, bounded-response]
+    timeout-minutes: 20
+    env:
+      # CI's own Compose project name, so CI never touches a lab started by hand
+      # (project warehouse-demo). The host ports are still shared; see the first step.
+      CI_PROJECT: bounded-response-docker-ci
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require a running Docker engine and free lab ports
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker info *> $null
+          if ($LASTEXITCODE) {
+            Write-Output '::error::The Docker engine is not reachable. Start Docker Desktop on the runner machine, then re-run this job.'
+            exit 1
+          }
+          $busy = Get-NetTCPConnection -State Listen -LocalPort 8765,8766 -ErrorAction SilentlyContinue
+          if ($busy) {
+            Write-Output '::error::Port 8765 or 8766 is already in use, probably by a lab started by hand. CI leaves it alone. Stop it with docker compose down, then re-run this job.'
+            exit 1
+          }
+      - name: Validate the Compose file
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT config --quiet
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build the image
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Start and wait for the health checks
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT up -d --wait --wait-timeout 90
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check readiness, then reset
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT exec -T orders python demo.py ready
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          docker compose -p $env:CI_PROJECT exec -T orders python demo.py reset
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run verify.py inside the orders container
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT exec -T orders python verify.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Show recent service logs
+        if: failure()
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT logs --tail 50
+      - name: Tear down CI's own project and its volume
+        if: always()
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT down --volumes
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

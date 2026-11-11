@@ -1,0 +1,146 @@
+{
+  "step_budget": {
+    "status": 409,
+    "body": {
+      "error": "Run step budget exhausted"
+    }
+  },
+  "unknown_field": {
+    "status": 400,
+    "body": {
+      "error": "Unexpected or missing fields"
+    }
+  },
+  "unsupported_action": {
+    "status": 400,
+    "body": {
+      "error": "Unsupported action"
+    }
+  },
+  "wrong_target": {
+    "status": 400,
+    "body": {
+      "error": "Target is outside control scope"
+    }
+  },
+  "no_token": {
+    "status": 401,
+    "body": {
+      "error": "Unauthorized"
+    }
+  },
+  "bad_token": {
+    "status": 401,
+    "body": {
+      "error": "Unauthorized"
+    }
+  },
+  "stale_run": {
+    "status": 409,
+    "body": {
+      "error": "Run is stale or reset is incomplete"
+    }
+  },
+  "unknown_control_route": {
+    "status": 404,
+    "body": {
+      "error": "Unknown control route"
+    }
+  },
+  "get_on_control": {
+    "status": 404,
+    "body": {
+      "error": "No read routes on control listener"
+    }
+  },
+  "unknown_read_route": {
+    "status": 404,
+    "body": {
+      "error": "Unknown read route"
+    }
+  },
+  "events_limit_zero": {
+    "status": 400,
+    "body": {
+      "error": "Invalid request"
+    }
+  },
+  "events_limit_text": {
+    "status": 400,
+    "body": {
+      "error": "Invalid event bounds"
+    }
+  },
+  "events_unknown_key": {
+    "status": 400,
+    "body": {
+      "error": "Invalid request"
+    }
+  },
+  "events_repeated_key": {
+    "status": 400,
+    "body": {
+      "error": "Invalid request"
+    }
+  },
+  "events_negative_after": {
+    "status": 400,
+    "body": {
+      "error": "Invalid request"
+    }
+  },
+  "events_run_changed": {
+    "status": 409,
+    "body": {
+      "error": "Run changed"
+    }
+  },
+  "query_on_post": {
+    "status": 400,
+    "body": {
+      "error": "Query not accepted"
+    }
+  },
+  "empty_body": {
+    "status": 400,
+    "body": {
+      "error": "Body must be 1-4096 bytes"
+    }
+  },
+  "large_body": {
+    "status": 400,
+    "body": {
+      "error": "Body must be 1-4096 bytes"
+    }
+  },
+  "malformed_json": {
+    "status": 400,
+    "body": {
+      "error": "Malformed request"
+    }
+  },
+  "non_object": {
+    "status": 400,
+    "body": {
+      "error": "Invalid request"
+    }
+  },
+  "authorize_twice": {
+    "status": 409,
+    "body": {
+      "error": "Authorization already recorded"
+    }
+  },
+  "reset_wrong_run": {
+    "status": 409,
+    "body": {
+      "error": "Run changed"
+    }
+  },
+  "post_on_read_listener": {
+    "status": 404,
+    "body": {
+      "error": "Unknown route"
+    }
+  }
+}

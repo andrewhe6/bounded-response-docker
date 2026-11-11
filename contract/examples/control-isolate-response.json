@@ -1,0 +1,17 @@
+{
+  "run_id": "a917a60b6507c0d858038814",
+  "before": {
+    "run_id": "a917a60b6507c0d858038814",
+    "source_asset": "workstation-07",
+    "healthy": true,
+    "connected": true,
+    "completed_steps": 4
+  },
+  "after": {
+    "run_id": "a917a60b6507c0d858038814",
+    "source_asset": "workstation-07",
+    "healthy": false,
+    "connected": false,
+    "completed_steps": 4
+  }
+}

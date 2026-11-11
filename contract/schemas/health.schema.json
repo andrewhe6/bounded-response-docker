@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:v1:health",
+  "title": "GET /health, 200 response",
+  "description": "Aggregate mission health. healthy is true only when the run is active, no order fault is active, and the workstation is healthy on the same run. When the coordinator cannot reach the workstation, workstation takes the three-field unreachable form.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "healthy", "order_service", "workstation", "telemetry"],
+  "properties": {
+    "run_id": {"$ref": "#/$defs/run_id_or_null"},
+    "healthy": {"type": "boolean"},
+    "order_service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["available", "processed_orders"],
+      "properties": {
+        "available": {"type": "boolean"},
+        "processed_orders": {"type": "integer", "minimum": 0, "maximum": 24}
+      }
+    },
+    "workstation": {
+      "oneOf": [
+        {"$ref": "#/$defs/workstation_health"},
+        {"$ref": "#/$defs/workstation_unreachable"}
+      ]
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["healthy", "retained_events", "dropped_events"],
+      "properties": {
+        "healthy": {"type": "boolean"},
+        "retained_events": {"type": "integer", "minimum": 0, "maximum": 256},
+        "dropped_events": {"type": "integer", "minimum": 0}
+      }
+    }
+  },
+  "$defs": {
+    "run_id_or_null": {
+      "oneOf": [
+        {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+        {"type": "null"}
+      ]
+    },
+    "workstation_health": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "source_asset", "healthy", "connected", "completed_steps"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/run_id_or_null"},
+        "source_asset": {"const": "workstation-07"},
+        "healthy": {"type": "boolean"},
+        "connected": {"type": "boolean"},
+        "completed_steps": {"type": "integer", "minimum": 0, "maximum": 12}
+      }
+    },
+    "workstation_unreachable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["healthy", "connected", "run_id"],
+      "properties": {
+        "healthy": {"const": false},
+        "connected": {"const": false},
+        "run_id": {"type": "null"}
+      }
+    }
+  }
+}

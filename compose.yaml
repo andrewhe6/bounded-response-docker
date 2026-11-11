@@ -1,0 +1,57 @@
+name: warehouse-demo
+x-common: &common
+  build: .
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 64
+  mem_limit: 128m
+  cpus: 0.5
+  healthcheck:
+    test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+    interval: 3s
+    timeout: 4s
+    retries: 20
+    start_period: 5s
+services:
+  orders:
+    <<: *common
+    environment:
+      ROLE: orders
+      WORKSTATION_URL: http://workstation:8000
+      GATEWAY_URL: http://gateway:8000
+      EXTERNAL_URL: http://external:8000
+    volumes: [runtime:/state]
+    networks: [operations, delivery, host_access]
+    ports: ["127.0.0.1:8765:8000", "127.0.0.1:8766:8001"]
+  workstation:
+    <<: *common
+    environment:
+      ROLE: workstation
+      ORDERS_URL: http://orders:8000
+      GATEWAY_URL: http://gateway:8000
+    volumes: [runtime:/state:ro]
+    networks: [operations]
+  gateway:
+    <<: *common
+    environment:
+      ROLE: gateway
+      ORDERS_URL: http://orders:8000
+      EXTERNAL_URL: http://external:8000
+    volumes: [runtime:/state:ro]
+    networks: [operations, delivery]
+  external:
+    <<: *common
+    environment:
+      ROLE: external
+    volumes: [runtime:/state:ro]
+    networks: [delivery]
+networks:
+  host_access: {}
+  operations:
+    internal: true
+  delivery:
+    internal: true
+volumes:
+  runtime:

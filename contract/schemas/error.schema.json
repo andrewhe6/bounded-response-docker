@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:v1:error",
+  "title": "Error body for every non-200 JSON response",
+  "description": "The message is free text from a fixed set; classify by HTTP status plus the exact message. Peer messages carry the status the peer returned. An unsupported HTTP method gets a 501 with an HTML body, outside this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "enum": [
+        "Invalid request",
+        "Unexpected or missing fields",
+        "Malformed request",
+        "Query not accepted",
+        "Body must be 1-4096 bytes",
+        "Invalid event bounds",
+        "Unsupported action",
+        "Target is outside control scope",
+        "Unauthorized",
+        "Unknown read route",
+        "No read routes on control listener",
+        "Unknown control route",
+        "Unknown route",
+        "Unknown internal route",
+        "Run is stale or reset is incomplete",
+        "Run changed",
+        "Run step budget exhausted",
+        "Authorization already recorded",
+        "Peer run changed",
+        "Step budget exhausted",
+        "Order budget exhausted",
+        "Unknown destination",
+        "Peer rejected request",
+        "Peer unavailable",
+        "Service unavailable"
+      ]
+    }
+  }
+}
