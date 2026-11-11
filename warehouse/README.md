@@ -66,8 +66,8 @@ py -3.14 -B verify.py --in-process
 
 This runs the same assertions against the real HTTP handlers in memory, so it
 doesn't test sockets, images or networks. `verify.py --local` starts the
-services as local processes instead; it fails in `warehouse-v1.0.0` (contract
-gap F1), and the fix is planned for `warehouse-v1.0.1`. CI runs both the Docker
+services as local processes instead. It passes from `warehouse-v1.0.1` on; in
+`warehouse-v1.0.0` it fails (contract gap F1). CI runs both the Docker
 and the in-process checks on a self-hosted runner; see
 [CI_SETUP.md](../CI_SETUP.md).
 

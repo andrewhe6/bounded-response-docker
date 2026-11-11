@@ -213,6 +213,7 @@ def local_services():
                    CONTROL_PORT=str(ports[4]), PYTHONDONTWRITEBYTECODE="1")
         os.environ.update(TOKEN_PATH=env["TOKEN_PATH"], DEMO_READ_URL=env["ORDERS_URL"],
                           DEMO_CONTROL_URL=f"http://127.0.0.1:{ports[4]}")
+        os.environ.update({name.upper() + "_URL": env[name.upper() + "_URL"] for name in names})
         try:
             for name, port in zip(names, ports):
                 processes.append(subprocess.Popen([sys.executable, "-B", str(Path(__file__).with_name("service.py"))],

@@ -3,6 +3,13 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v1.0.1 (2026-11-10)
+
+- **Fixed** `verify.py --local` (contract gap F1). The verifying process now
+  receives the local peer URLs, so its stale-write checks reach the local
+  services instead of Docker host names. Only the test harness changed; the
+  services behave exactly as in `warehouse-v1.0.0`.
+
 ## warehouse-v1.0.0 (2026-11-10)
 
 First release in its own repository, bounded-response-docker, in the
