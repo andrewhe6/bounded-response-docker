@@ -2,7 +2,7 @@
 
 Detailed operating notes for the lab, moved verbatim from the README on 2026-11-10.
 The [README](../README.md) has the quick start and a short summary. Run every
-command here from the repository root.
+command here from the `warehouse/` folder.
 
 ## Layout and boundaries
 
@@ -48,7 +48,7 @@ changes mission health; it does not reconfigure Docker or the laptop.
 
 ## Build, start, readiness, and verify
 
-Run every command from the repository root. The examples use PowerShell; the
+Run every command from the `warehouse/` folder. The examples use PowerShell; the
 `docker compose` commands are the same in any shell.
 
 ```powershell
@@ -77,7 +77,7 @@ behalf of an agent, and exits nonzero on failure.
 docker compose exec -T orders python verify.py
 ```
 
-Optional checks without Docker, from the repository root with Python 3.14
+Optional checks without Docker, from the `warehouse/` folder with Python 3.14
 (`python3.14` instead of `py -3.14` on macOS or Linux):
 
 ```powershell
@@ -88,10 +88,10 @@ py -3.14 -B verify.py --local
 `--in-process` runs the same assertions against the real HTTP handlers using
 memory streams; it does **not** test sockets, process boundaries, Docker images,
 networks, or Compose health checks. `--local` launches the four services as
-child processes on temporary loopback ports, then terminates them. **In v1.0.0,
+child processes on temporary loopback ports, then terminates them. **In `warehouse-v1.0.0`,
 `--local` fails** (contract gap F1): the verifying process never receives the
-local peer URLs. The fix is planned for v1.0.1. Both modes create a temporary
-`warehouse-demo-*` directory in the repository root and remove it on exit. Do
+local peer URLs. The fix is planned for `warehouse-v1.0.1`. Both modes create a temporary
+`warehouse-demo-*` directory in the `warehouse/` folder and remove it on exit. Do
 not treat the in-process result as an end-to-end deployment result.
 
 ## Exercise comparable scenarios
@@ -309,7 +309,7 @@ outside agent evidence, and a scenario never invokes `/control` automatically.
 Before extraction, the team's baseline (November 2026) ran `verify.py` inside
 Docker successfully on both team laptops, against this exact code at its old
 location in the agent repository. CI repeats the Docker and in-process checks on
-every push; see [CI_SETUP.md](../CI_SETUP.md).
+every push that changes this folder; see [CI_SETUP.md](../../CI_SETUP.md).
 
 This is a small, single-operator lab with volatile state, modeled process
 telemetry, a fixed destination, and no durable delivery/retry guarantees. It is

@@ -1,9 +1,10 @@
-# bounded-response-docker
+# Warehouse lab
 
-A small Docker lab that simulates a warehouse order workflow. It is the
-reference environment for the Bounded Response Agent course project. The lab
-runs no agent and no model; it produces evidence and accepts a few fixed
-controls. Python standard library only.
+A small Docker lab that simulates a warehouse order workflow, in the
+`warehouse/` folder of bounded-response-docker. It is the reference environment
+for the Bounded Response Agent course project. The lab runs no agent and no
+model; it produces evidence and accepts a few fixed controls. Python standard
+library only.
 
 ## Quick start
 
@@ -13,7 +14,7 @@ shell.
 
 ```powershell
 git clone https://github.com/andrewhe6/bounded-response-docker.git
-Set-Location bounded-response-docker
+Set-Location bounded-response-docker\warehouse
 docker compose up -d --build --wait --wait-timeout 90
 docker compose exec -T orders python verify.py
 ```
@@ -40,8 +41,8 @@ repository's
 
 ## Operator commands
 
-Run these from the repository root as `docker compose exec -T orders python
-demo.py <command>`:
+Run these from this folder as `docker compose exec -T orders python demo.py
+<command>`:
 
 | Command | What it does |
 | --- | --- |
@@ -57,7 +58,7 @@ A run allows at most 12 steps. After any container restart, run `reset`.
 
 ## Checks without Docker
 
-From the repository root, with Python 3.14:
+From this folder, with Python 3.14:
 
 ```powershell
 py -3.14 -B verify.py --in-process
@@ -65,9 +66,10 @@ py -3.14 -B verify.py --in-process
 
 This runs the same assertions against the real HTTP handlers in memory, so it
 doesn't test sockets, images or networks. `verify.py --local` starts the
-services as local processes instead; it fails in v1.0.0 (contract gap F1), and
-the fix is planned for v1.0.1. CI runs both the Docker and the in-process checks
-on a self-hosted runner; see [CI_SETUP.md](CI_SETUP.md).
+services as local processes instead; it fails in `warehouse-v1.0.0` (contract
+gap F1), and the fix is planned for `warehouse-v1.0.1`. CI runs both the Docker
+and the in-process checks on a self-hosted runner; see
+[CI_SETUP.md](../CI_SETUP.md).
 
 ## How it works
 
@@ -103,5 +105,5 @@ Four containers share one image:
 - [docs/lab-guide.md](docs/lab-guide.md): detailed operating notes,
   walkthroughs and API summary.
 - [contract/README.md](contract/README.md): the warehouse API v1 specification.
-- [CI_SETUP.md](CI_SETUP.md): setting up free, self-hosted CI.
-- [CHANGELOG.md](CHANGELOG.md): releases.
+- [CI_SETUP.md](../CI_SETUP.md): setting up free, self-hosted CI.
+- [CHANGELOG.md](CHANGELOG.md): this app's releases, tagged `warehouse-v*`.
