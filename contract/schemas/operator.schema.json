@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:v1:operator",
+  "title": "Trusted-operator routes on the control listener",
+  "description": "Request and 200 response bodies for POST /operator/step, /operator/reset, /operator/authorize and /operator/fault. These belong to the trusted operator harness. The agent may send only step, and only as a verification probe with activity 'helper' or 'orders'.",
+  "$defs": {
+    "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+    "step_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "activity"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/run_id"},
+        "activity": {"enum": ["orders", "helper", "bulk"]}
+      }
+    },
+    "step_response": {
+      "description": "orders_accepted counts the step's two order attempts that the order service accepted. requests lists each helper request's outcome: none for 'orders' or an isolated workstation, one for 'helper', three for 'bulk'.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "orders_accepted", "requests"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/run_id"},
+        "orders_accepted": {"type": "integer", "minimum": 0, "maximum": 2},
+        "requests": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {"enum": ["observed", "denied", "failed"]}
+        }
+      }
+    },
+    "reset_request": {
+      "description": "run_id must equal the current run; it is null only for the first reset after coordinator boot.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id"],
+      "properties": {
+        "run_id": {"oneOf": [{"$ref": "#/$defs/run_id"}, {"type": "null"}]}
+      }
+    },
+    "reset_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id"],
+      "properties": {"run_id": {"$ref": "#/$defs/run_id"}}
+    },
+    "authorize_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id"],
+      "properties": {"run_id": {"$ref": "#/$defs/run_id"}}
+    },
+    "authorize_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recorded", "run_id"],
+      "properties": {
+        "recorded": {"const": true},
+        "run_id": {"$ref": "#/$defs/run_id"}
+      }
+    },
+    "fault_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "operation"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/run_id"},
+        "operation": {"enum": ["arm_after_action", "clear"]}
+      }
+    },
+    "fault_response": {
+      "description": "Operator-only state. These keys must never appear in agent evidence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "fault_active", "armed"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/run_id"},
+        "fault_active": {"type": "boolean"},
+        "armed": {"type": "boolean"}
+      }
+    }
+  }
+}

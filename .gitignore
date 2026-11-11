@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.idea/
+.vscode/
+.env
+secrets/
+
+# Temporary state from verify.py --in-process and --local; removed on exit.
+warehouse-demo-*/

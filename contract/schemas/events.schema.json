@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:v1:events",
+  "title": "GET /events, 200 response",
+  "description": "The newest `limit` retained events with a sequence greater than `after`, in ascending order. This is a tail, not a page: events between `after` and the returned tail are omitted when truncated is true, and `after` cannot recover them. Every event's run_id equals the envelope's run_id, sequences are strictly increasing, and command always equals event_type; JSON Schema cannot express those cross-field rules, so consumers check them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "events", "latest_sequence", "dropped_events", "truncated", "retention_limit"],
+  "properties": {
+    "run_id": {
+      "oneOf": [
+        {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+        {"type": "null"}
+      ]
+    },
+    "events": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/event"}},
+    "latest_sequence": {"type": "integer", "minimum": 0},
+    "dropped_events": {"type": "integer", "minimum": 0},
+    "truncated": {"type": "boolean"},
+    "retention_limit": {"const": 256}
+  },
+  "$defs": {
+    "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "run_id", "source_asset", "event_type", "detail", "outcome",
+                   "timestamp", "workstation_id", "user_id", "command"],
+      "properties": {
+        "event_id": {"type": "string", "pattern": "^evt-[0-9]{6,}$"},
+        "run_id": {"$ref": "#/$defs/run_id"},
+        "source_asset": {"enum": ["workstation-07", "workstation", "gateway", "external",
+                                  "order-service", "change-register"]},
+        "event_type": {"enum": ["order_update", "network_connection", "process_start",
+                                "destination_received", "control_denial", "change_record",
+                                "health_condition", "control_changed"]},
+        "detail": {"type": "object"},
+        "outcome": {"enum": ["observed", "denied", "failed"]},
+        "timestamp": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?\\+00:00$"
+        },
+        "workstation_id": {"const": "workstation-07"},
+        "user_id": {"const": "warehouse-operator"},
+        "command": {"type": "string"}
+      },
+      "oneOf": [
+        {"$ref": "#/$defs/order_update"},
+        {"$ref": "#/$defs/order_connection"},
+        {"$ref": "#/$defs/archive_connection"},
+        {"$ref": "#/$defs/process_start"},
+        {"$ref": "#/$defs/destination_received"},
+        {"$ref": "#/$defs/control_denial"},
+        {"$ref": "#/$defs/change_record"},
+        {"$ref": "#/$defs/health_condition"},
+        {"$ref": "#/$defs/control_changed"}
+      ]
+    },
+    "order_update": {
+      "description": "The order service accepted (observed) or refused (failed, while an order fault is active) one order from a workstation step.",
+      "properties": {
+        "event_type": {"const": "order_update"},
+        "command": {"const": "order_update"},
+        "source_asset": {"const": "order-service"},
+        "outcome": {"enum": ["observed", "failed"]},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["order_id", "accepted"],
+          "properties": {
+            "order_id": {"type": "string", "maxLength": 48},
+            "accepted": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "order_connection": {
+      "description": "The workstation's fulfillment client connected to the order service.",
+      "properties": {
+        "event_type": {"const": "network_connection"},
+        "command": {"const": "network_connection"},
+        "source_asset": {"const": "workstation-07"},
+        "outcome": {"const": "observed"},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["destination", "process", "connection"],
+          "properties": {
+            "destination": {"const": "order-service"},
+            "process": {"const": "fulfillment-client"},
+            "connection": {"const": "completed"}
+          }
+        }
+      }
+    },
+    "archive_connection": {
+      "description": "One helper request through the gateway. connection is 'completed' exactly when outcome is 'observed'; otherwise it repeats the outcome.",
+      "properties": {
+        "event_type": {"const": "network_connection"},
+        "command": {"const": "network_connection"},
+        "source_asset": {"const": "gateway"},
+        "outcome": {"enum": ["observed", "denied", "failed"]},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["destination", "process", "connection"],
+          "properties": {
+            "destination": {"const": "archive.example.test"},
+            "process": {"const": "warehouse-helper"},
+            "connection": {"enum": ["completed", "denied", "failed"]}
+          }
+        }
+      }
+    },
+    "process_start": {
+      "description": "Modeled start of the helper process on the workstation; application evidence, not kernel telemetry.",
+      "properties": {
+        "event_type": {"const": "process_start"},
+        "command": {"const": "process_start"},
+        "source_asset": {"const": "workstation-07"},
+        "outcome": {"const": "observed"},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["process", "approved_status", "modeled"],
+          "properties": {
+            "process": {"const": "warehouse-helper"},
+            "approved_status": {"const": "unknown"},
+            "modeled": {"const": true}
+          }
+        }
+      }
+    },
+    "destination_received": {
+      "description": "The external receiver recorded a delivery. request_number counts receipts in the run.",
+      "properties": {
+        "event_type": {"const": "destination_received"},
+        "command": {"const": "destination_received"},
+        "source_asset": {"const": "external"},
+        "outcome": {"const": "observed"},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["request_number"],
+          "properties": {"request_number": {"type": "integer", "minimum": 1}}
+        }
+      }
+    },
+    "control_denial": {
+      "description": "An isolated workstation refused a step.",
+      "properties": {
+        "event_type": {"const": "control_denial"},
+        "command": {"const": "control_denial"},
+        "source_asset": {"const": "workstation-07"},
+        "outcome": {"const": "denied"},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reason"],
+          "properties": {"reason": {"const": "workstation isolated"}}
+        }
+      }
+    },
+    "change_record": {
+      "description": "The single predefined change record, written by the trusted operator's authorize route.",
+      "properties": {
+        "event_type": {"const": "change_record"},
+        "command": {"const": "change_record"},
+        "source_asset": {"const": "change-register"},
+        "outcome": {"const": "observed"},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["change_id", "status", "scope", "process", "destination", "max_requests",
+                       "purpose", "run_id"],
+          "properties": {
+            "change_id": {"const": "CHG-WH-001"},
+            "status": {"const": "approved"},
+            "scope": {"const": "workstation-07"},
+            "process": {"const": "warehouse-helper"},
+            "destination": {"const": "archive.example.test"},
+            "max_requests": {"const": 9},
+            "purpose": {"const": "one-time inventory reconciliation"},
+            "run_id": {"$ref": "#/$defs/run_id"}
+          }
+        }
+      }
+    },
+    "health_condition": {
+      "description": "The order service became unavailable (a fault armed by the operator fired after a block or isolation) or available again (fault cleared).",
+      "properties": {
+        "event_type": {"const": "health_condition"},
+        "command": {"const": "health_condition"},
+        "source_asset": {"const": "order-service"},
+        "outcome": {"const": "observed"},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["available"],
+          "properties": {"available": {"type": "boolean"}}
+        }
+      }
+    },
+    "control_changed": {
+      "description": "A /control request was applied. Emitted on every accepted request, including one that leaves the state unchanged.",
+      "properties": {
+        "event_type": {"const": "control_changed"},
+        "command": {"const": "control_changed"},
+        "outcome": {"const": "observed"}
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "source_asset": {"const": "gateway"},
+            "detail": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["action", "target"],
+              "properties": {
+                "action": {"enum": ["block_one_destination", "unblock_one_destination"]},
+                "target": {"const": "archive.example.test"}
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "source_asset": {"const": "workstation"},
+            "detail": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["action", "target"],
+              "properties": {
+                "action": {"enum": ["isolate_workstation", "reconnect_workstation"]},
+                "target": {"const": "workstation-07"}
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

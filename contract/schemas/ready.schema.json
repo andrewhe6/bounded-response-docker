@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:v1:ready",
+  "title": "GET /ready, 200 response",
+  "description": "The coordinator answers only after the workstation, gateway and external peers answered their own /ready. run_id is null before the first reset after coordinator boot.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ready", "service", "run_id"],
+  "properties": {
+    "ready": {"const": true},
+    "service": {"const": "orders"},
+    "run_id": {"$ref": "#/$defs/run_id_or_null"}
+  },
+  "$defs": {
+    "run_id_or_null": {
+      "oneOf": [
+        {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+        {"type": "null"}
+      ]
+    }
+  }
+}

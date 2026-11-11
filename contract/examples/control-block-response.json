@@ -1,0 +1,13 @@
+{
+  "run_id": "a917a60b6507c0d858038814",
+  "before": {
+    "run_id": "a917a60b6507c0d858038814",
+    "destination": "archive.example.test",
+    "blocked": false
+  },
+  "after": {
+    "run_id": "a917a60b6507c0d858038814",
+    "destination": "archive.example.test",
+    "blocked": true
+  }
+}

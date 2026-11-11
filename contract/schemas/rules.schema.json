@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:v1:rules",
+  "title": "GET /rules, 200 response",
+  "description": "The gateway's single destination rule, relayed by the coordinator. run_id is the gateway's run; it is null after a gateway restart until the next reset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "destination", "blocked"],
+  "properties": {
+    "run_id": {
+      "oneOf": [
+        {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+        {"type": "null"}
+      ]
+    },
+    "destination": {"const": "archive.example.test"},
+    "blocked": {"type": "boolean"}
+  }
+}

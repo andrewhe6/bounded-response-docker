@@ -1,0 +1,4 @@
+# Every checkout gets LF line endings, whatever the OS or core.autocrlf setting.
+# The SHA-256 values in contract/README.md, and the files copied into the
+# image, depend on identical bytes everywhere.
+* text=auto eol=lf
