@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!requirements-dev.txt
+!ruff.toml
+!orders_app/
+!tests/
+**/__pycache__
