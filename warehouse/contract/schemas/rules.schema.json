@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v1:rules",
+  "$id": "urn:bounded-response-docker:warehouse:v2:rules",
   "title": "GET /rules, 200 response",
   "description": "The gateway's single destination rule, relayed by the coordinator. run_id is the gateway's run; it is null after a gateway restart until the next reset.",
   "type": "object",

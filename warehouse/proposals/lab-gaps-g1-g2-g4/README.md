@@ -1,7 +1,13 @@
-# Optional proposal: close lab gaps G1, G2 and G4
+# Proposal: close lab gaps G1, G2 and G4
 
-**Status: optional proposal, not adopted.** Nothing in a lab release depends on
-it. It came from the agent repository's
+**Status: adopted as contract version 2 in `warehouse-v2.0.0` (2026-11-11).**
+Lab pull request #4 merged this proposal's code into `main`. The agent
+repository's plan then adopted it (decision D7), and its task C1 gave it a
+contract: [contract/README.md](../../contract/README.md), version 2. Version 2
+also adds `contract_version` to `/ready`. This folder stays as the record of
+the proposal and its validation.
+
+It came from the agent repository's
 `tests/warehouse_evaluation/lab_patch/proposed_lab_changes.patch`, written
 against the same lab code (agent commit `cb27139`, lab commit `6ac60db`). On
 this branch the patch is applied at root paths, its README hunks are folded into
@@ -10,7 +16,7 @@ repository.
 
 ## What it changes
 
-| Gap | Today (contract v1) | With this proposal |
+| Gap | Contract v1 | With this proposal (contract v2) |
 | --- | --- | --- |
 | G1 | `/ready` is 200 after a peer restart, so it can't show that a peer lost its run | `/ready` adds `peers`: each peer's run ID, `null` for a restarted peer until reset |
 | G2 | A step or control response doesn't name the events it produced | `/control` and `/operator/step` responses add `event_sequence: {"after": n, "last": m}` |
@@ -28,11 +34,10 @@ Every change adds a key to a response whose v1 JSON Schema sets
 checks exact key sets on `/control` and `/operator/step` responses, so it would
 treat every control and probe response as unavailable.
 
-Adopting it therefore needs a new contract version, the matching schema updates
-in `contract/`, and an agent change released in step. It also interacts with
-the planned `warehouse-v1.1.0` (scoped identities), which adds `contract_version` to
-`/ready` only and keeps the other key sets exact. Both people decide that
-together before any of this merges.
+Adopting it therefore needed a new contract version, the matching schema
+updates in `contract/`, and an agent change released in step. Contract version 2
+and `warehouse-v2.0.0` are the first two; the agent's plan task C2 is the third.
+Until it lands, the agent works only with `warehouse-v1.0.1`.
 
 ## Validate it
 
@@ -49,4 +54,6 @@ it; it shipped in `warehouse-v1.0.1`), and runs `verify.py --in-process` and
 starts the services as loopback child processes and checks each gap's new
 observation. It uses no Docker and changes no host network setting. The
 throwaway credential stays in the temporary directory and is never printed. The
-result is written to [validation_output.txt](validation_output.txt).
+result is written to [validation_output.txt](validation_output.txt), which
+records the run from before adoption (lab #4). Contract version 2 has its own
+validation record in [contract/README.md](../../contract/README.md#validation-record).

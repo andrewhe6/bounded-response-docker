@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v1:operator",
+  "$id": "urn:bounded-response-docker:warehouse:v2:operator",
   "title": "Trusted-operator routes on the control listener",
   "description": "Request and 200 response bodies for POST /operator/step, /operator/reset, /operator/authorize and /operator/fault. These belong to the trusted operator harness. The agent may send only step, and only as a verification probe with activity 'helper' or 'orders'.",
   "$defs": {
@@ -15,10 +15,10 @@
       }
     },
     "step_response": {
-      "description": "orders_accepted counts the step's two order attempts that the order service accepted. requests lists each helper request's outcome: none for 'orders' or an isolated workstation, one for 'helper', three for 'bulk'.",
+      "description": "orders_accepted counts the step's two order attempts that the order service accepted. requests lists each helper request's outcome: none for 'orders' or an isolated workstation, one for 'helper', three for 'bulk'. event_sequence gives the range of events the step produced.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["run_id", "orders_accepted", "requests"],
+      "required": ["run_id", "orders_accepted", "requests", "event_sequence"],
       "properties": {
         "run_id": {"$ref": "#/$defs/run_id"},
         "orders_accepted": {"type": "integer", "minimum": 0, "maximum": 2},
@@ -26,7 +26,18 @@
           "type": "array",
           "maxItems": 3,
           "items": {"enum": ["observed", "denied", "failed"]}
-        }
+        },
+        "event_sequence": {"$ref": "#/$defs/event_sequence"}
+      }
+    },
+    "event_sequence": {
+      "description": "The events this step produced are those with after < sequence <= last (G2). Operator routes and controls run one at a time, so no other request's events fall in the range. last >= after; JSON Schema cannot express that cross-field rule, so consumers check it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["after", "last"],
+      "properties": {
+        "after": {"type": "integer", "minimum": 0},
+        "last": {"type": "integer", "minimum": 0}
       }
     },
     "reset_request": {

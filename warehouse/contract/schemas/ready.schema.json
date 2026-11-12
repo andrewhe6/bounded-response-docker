@@ -1,15 +1,26 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v1:ready",
+  "$id": "urn:bounded-response-docker:warehouse:v2:ready",
   "title": "GET /ready, 200 response",
-  "description": "The coordinator answers only after the workstation, gateway and external peers answered their own /ready. run_id is null before the first reset after coordinator boot.",
+  "description": "The coordinator answers only after the workstation, gateway and external peers answered their own /ready. run_id is null before the first reset after coordinator boot. contract_version is the API version the lab implements; a consumer checks its MAJOR. peers holds each peer's own run ID: null for a peer that restarted and has not been reset since, and different from run_id if the last reset did not reach that peer (G1). The lab is consistent only when every peer's run ID equals run_id.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["ready", "service", "run_id"],
+  "required": ["ready", "service", "run_id", "contract_version", "peers"],
   "properties": {
     "ready": {"const": true},
     "service": {"const": "orders"},
-    "run_id": {"$ref": "#/$defs/run_id_or_null"}
+    "run_id": {"$ref": "#/$defs/run_id_or_null"},
+    "contract_version": {"type": "string", "pattern": "^2\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"},
+    "peers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workstation", "gateway", "external"],
+      "properties": {
+        "workstation": {"$ref": "#/$defs/run_id_or_null"},
+        "gateway": {"$ref": "#/$defs/run_id_or_null"},
+        "external": {"$ref": "#/$defs/run_id_or_null"}
+      }
+    }
   },
   "$defs": {
     "run_id_or_null": {

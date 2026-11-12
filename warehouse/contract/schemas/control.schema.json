@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v1:control",
+  "$id": "urn:bounded-response-docker:warehouse:v2:control",
   "title": "POST /control on the control listener",
-  "description": "Validate a request body against #/$defs/request and a 200 body against #/$defs/response. Only the four exact action/target pairs exist. A 200 reports the peer's state before and after; it is not a verified outcome, and a request that leaves the state unchanged still returns 200 and emits control_changed.",
+  "description": "Validate a request body against #/$defs/request and a 200 body against #/$defs/response. Only the four exact action/target pairs exist. A 200 reports the peer's state before and after, and the range of events the control produced; it is not a verified outcome, and a request that leaves the state unchanged still returns 200 and emits control_changed.",
   "$defs": {
     "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
     "request": {
@@ -33,11 +33,12 @@
     "response": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["run_id", "before", "after"],
+      "required": ["run_id", "before", "after", "event_sequence"],
       "properties": {
         "run_id": {"$ref": "#/$defs/run_id"},
         "before": {"type": "object"},
-        "after": {"type": "object"}
+        "after": {"type": "object"},
+        "event_sequence": {"$ref": "#/$defs/event_sequence"}
       },
       "oneOf": [
         {
@@ -53,6 +54,16 @@
           }
         }
       ]
+    },
+    "event_sequence": {
+      "description": "The events this control produced are those with after < sequence <= last (G2): its control_changed event, plus a health_condition event when an armed fault fires. last >= after; JSON Schema cannot express that cross-field rule, so consumers check it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["after", "last"],
+      "properties": {
+        "after": {"type": "integer", "minimum": 0},
+        "last": {"type": "integer", "minimum": 0}
+      }
     },
     "gateway_rule": {
       "type": "object",

@@ -8,8 +8,19 @@ import socket
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
+
+# Contract v2's exact key sets (contract/README.md). Drift from the contract fails here.
+CONTRACT_MAJOR = 2
+READY_KEYS = {"ready", "service", "run_id", "contract_version", "peers"}
+PEER_READY_KEYS = {"ready", "service", "run_id"}
+PEERS = {"workstation", "gateway", "external"}
+CONTROL_KEYS = {"run_id", "before", "after", "event_sequence"}
+STEP_KEYS = {"run_id", "orders_accepted", "requests", "event_sequence"}
+SEQUENCE_KEYS = {"after", "last"}
 
 
 def check(condition, message):
@@ -17,13 +28,36 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-def verify():
+def http_exchange(url, body=None, authenticated=False):
+    """One request; returns (status, JSON body) and does not raise on an error status."""
+    from service import OPENER, token
+
+    headers = {"Content-Type": "application/json"}
+    if authenticated:
+        headers["Authorization"] = "Bearer " + token()
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with OPENER.open(urllib.request.Request(url, data=data, headers=headers), timeout=5) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.load(exc)
+
+
+def verify(exchange=http_exchange):
     from demo import Client
     from service import DESTINATION, URLS, Rejected, request
 
     client = Client()
-    client.ready()
-    print("PASS: all four service readiness routes")
+    ready = client.ready()
+    check(set(ready) == READY_KEYS and set(ready["peers"]) == PEERS, f"/ready keys {sorted(ready)}")
+    check(type(ready["contract_version"]) is str
+          and ready["contract_version"].startswith(f"{CONTRACT_MAJOR}."), "Contract version")
+    for peer in sorted(PEERS):
+        check(set(request(URLS[peer] + "/ready")) == PEER_READY_KEYS, f"{peer} /ready keys")
+    status, error = exchange(client.control_url + "/operator/reset", {"run_id": None})
+    check(status == 401 and error == {"error": "Unauthorized", "code": "unauthorized"},
+          f"Error body {error}")
+    print("PASS: all four service readiness routes; contract v2 keys on /ready and an error body")
 
     def rejected(operation, status, code=None):
         try:
@@ -66,11 +100,15 @@ def verify():
     print("PASS: distinguishable process/network evidence, receipts, stable IDs, no verdict labels")
 
     control = client.control("block_one_destination")
+    check(set(control) == CONTROL_KEYS and set(control["event_sequence"]) == SEQUENCE_KEYS,
+          f"/control keys {sorted(control)}")
     check(control["event_sequence"]["last"] == control["event_sequence"]["after"] + 1, "Control event range")
     check(client.read("/rules")["blocked"], "Rule not applied")
     before = client.read("/health")["order_service"]["processed_orders"]
     cursor = client.read("/events?limit=1")["latest_sequence"]
     result = client.step("helper")
+    check(set(result) == STEP_KEYS and set(result["event_sequence"]) == SEQUENCE_KEYS,
+          f"Step keys {sorted(result)}")
     after_events = client.read(f"/events?limit=100&after={cursor}&run_id={run}")["events"]
     check(result["event_sequence"] == {"after": cursor, "last": int(after_events[-1]["event_id"][4:])},
           "Step event range")
@@ -83,7 +121,8 @@ def verify():
           "Scoped block damaged mission")
     client.control("unblock_one_destination")
     check(client.step("helper")["requests"] == ["observed"], "Unblock failed")
-    print("PASS: scoped block logs denial, preserves orders, reversal restores delivery")
+    print("PASS: scoped block logs denial, preserves orders, reversal restores delivery; "
+          "contract v2 keys on /control and step responses")
 
     client.control("isolate_workstation")
     check(not client.read("/health")["healthy"], "Isolation not visible")
@@ -175,7 +214,7 @@ def in_process_services():
             def sendall(self, value):
                 self.outgoing.extend(value)
 
-        def transport(url, body=None, authenticated=False):
+        def exchange(url, body=None, authenticated=False):
             parsed = urllib.parse.urlsplit(url)
             role = parsed.hostname if parsed.hostname in labs else "orders"
             control = parsed.port == 8001
@@ -187,18 +226,21 @@ def in_process_services():
             connection = Connection(headers.encode() + b"\r\n" + payload)
             service.handler(labs[role], control)(connection, ("127.0.0.1", 1), None)
             head, data = bytes(connection.outgoing).split(b"\r\n\r\n", 1)
-            status = int(head.split(b" ")[1])
-            result = json.loads(data)
+            return int(head.split(b" ")[1]), json.loads(data)
+
+        def transport(url, body=None, authenticated=False):
+            status, result = exchange(url, body, authenticated)
             if status != 200:
                 # Mirror service.request: keep the peer and root-cause code of a rejected chain.
+                hostname = urllib.parse.urlsplit(url).hostname
                 raise service.Rejected(status, result.get("error", "Rejected"), "peer_rejected",
-                                       result.get("peer") or (role if parsed.hostname in labs else None),
+                                       result.get("peer") or (hostname if hostname in labs else None),
                                        result.get("cause") or result.get("code"))
             return result
 
         service.request = transport
         try:
-            yield
+            yield exchange
         finally:
             service.request, service.TOKEN_PATH = original_request, original_path
 
@@ -245,8 +287,9 @@ def main():
     if args.local and args.in_process:
         parser.error("choose one transport")
     mode = in_process_services() if args.in_process else local_services() if args.local else contextlib.nullcontext()
-    with mode:
-        verify()
+    with mode as exchange:
+        # Only the in-process mode supplies its own exchange; the others use real HTTP.
+        verify(exchange or http_exchange)
 
 
 if __name__ == "__main__":

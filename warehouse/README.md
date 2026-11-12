@@ -39,6 +39,12 @@ inside the `orders` container. Notes for agent developers are in the agent
 repository's
 [docs/warehouse-integration.md](https://github.com/andrewhe6/bounded-response-agent/blob/main/docs/warehouse-integration.md).
 
+**Contract version.** This lab implements API version 2 (`warehouse-v2.0.0`
+on). The agent's warehouse code still expects version 1 until its plan task C2
+moves it to version 2. Until then, run the agent against `warehouse-v1.0.1`:
+`git clone --branch warehouse-v1.0.1
+https://github.com/andrewhe6/bounded-response-docker.git`.
+
 ## Operator commands
 
 Run these from this folder as `docker compose exec -T orders python demo.py
@@ -84,8 +90,8 @@ Four containers share one image:
 
 - Only `orders` publishes ports, both on loopback: **8765** for reads
   (`/ready`, `/events`, `/health`, `/rules`, no credential) and **8766** for
-  authenticated controls and operator actions. The full API is in
-  [contract/](contract/README.md).
+  authenticated controls and operator actions. The full API, version 2, is
+  in [contract/](contract/README.md); `/ready` reports its `contract_version`.
 - The control credential is generated at boot inside the lab's volume and
   rotates on restart. It never leaves the containers or appears in the read API.
 - Every change is bound to a random run ID. A reset starts a new run, and a
@@ -104,6 +110,6 @@ Four containers share one image:
 
 - [docs/lab-guide.md](docs/lab-guide.md): detailed operating notes,
   walkthroughs and API summary.
-- [contract/README.md](contract/README.md): the warehouse API v1 specification.
+- [contract/README.md](contract/README.md): the warehouse API v2 specification.
 - [CI_SETUP.md](../CI_SETUP.md): setting up free, self-hosted CI.
 - [CHANGELOG.md](CHANGELOG.md): this app's releases, tagged `warehouse-v*`.

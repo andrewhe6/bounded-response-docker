@@ -1,13 +1,17 @@
 {
-  "run_id": "a917a60b6507c0d858038814",
+  "run_id": "156603ee96feb1486705fd2f",
   "before": {
-    "run_id": "a917a60b6507c0d858038814",
+    "run_id": "156603ee96feb1486705fd2f",
     "destination": "archive.example.test",
     "blocked": false
   },
   "after": {
-    "run_id": "a917a60b6507c0d858038814",
+    "run_id": "156603ee96feb1486705fd2f",
     "destination": "archive.example.test",
     "blocked": true
+  },
+  "event_sequence": {
+    "after": 21,
+    "last": 22
   }
 }

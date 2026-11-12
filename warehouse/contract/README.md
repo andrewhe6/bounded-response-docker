@@ -1,35 +1,58 @@
-# Warehouse lab API, version 1 (P0.5)
+# Warehouse lab API, version 2
 
-**Status: draft for review, 2026-11-09; copied into this repo in P1.2, 2026-11-10.** This describes
-the lab exactly as it behaves today, with no behavior change. The lab code it describes is this
-repository's `warehouse/` folder. Its files come from lab commit `6ac60db`, where they sat at the
-repository root: the subtree split of the agent repo's `environments/docker_demo/` at agent commit
-`cb27139`, the code that produced evidence W01–W09. Agent commit `1999025` has the same files.
+**Status: version 2.0.0, 2026-11-11, released as `warehouse-v2.0.0`.** Version 2 adopts lab gaps
+G1, G2 and G4 (decision D7 in the agent repository's plan). Lab pull request #4 had already put
+their code on `main` without a contract change; this version gives it one. It replaces version 1,
+which `warehouse-v1.0.0` and `warehouse-v1.0.1` implement.
+
+This describes the lab exactly as it behaves at `warehouse-v2.0.0`, the files in this repository's
+`warehouse/` folder:
 
 | File in `warehouse/` | Git blob | SHA-256 (LF) |
 | --- | --- | --- |
-| `service.py` | `81d1e1ddfae439590cf26239f6c62750c5587e37` | `8622f3e15bf6fad318a8581351ba0ea8abc4b972dd42632554e37866694d2b03` |
+| `service.py` | `2cdd137fb586789f5c88542bd369186b4c1f1a18` | `9c77365bcb9f667007ed82fb7737415fd1b5c8fd2b179d7d6ada43a5436df11a` |
 | `demo.py` | `d1ae7c69c2d08c61ab81726f1e63692311375c34` | `b0f46164c371c12891aa3e09f4b5fafd6655dd2dada516d0d4474c5842ffabad` |
-| `verify.py` | `74f1aafdfe5bce7f00e9432827642ffc3c82c48a` | `e1bb635303efce21d395d537e2c5576526e057b630b994ce5d62f00929d756de` |
+| `verify.py` | `5ac7742ebfe8f2dd4aba5c398596967535677cf2` | `e70f9cd6abbf8983be9a66d74d20f8a0ebbe6f8194c96a4f64efcdfb4866c34d` |
 | `compose.yaml` | `842aa045aa07ff07a081530e2c5645cdeea3aac1` | `9b42ad6274498d3658de9099d56404be70ee325de69476b3bff2ab7b5d163ffe` |
 | `Dockerfile` | `8b403d86dc98fd1773c395293369f677acf4d9e7` | `af85722c205320e1d4498a76f51a6acdacb76a845bc4fb1584880dc5b3e7c8f0` |
 
-`warehouse-v1.0.1` changes only `verify.py`, with the `--local` fix: git blob
-`6096414e63c0eff8c8d4bf4597b0428c57448feb`, SHA-256 (LF)
-`66ca55009f866578caacd2f26f40a1d0cf50e9f26b2c1f56de65df1728bc8e53`. The services are
-unchanged.
+`demo.py`, `compose.yaml` and `Dockerfile` are unchanged since `warehouse-v1.0.0`. Version 1
+described lab commit `6ac60db`, which is agent commit `cb27139`, the code that produced evidence
+W01–W09; its README is at the `warehouse-v1.0.1` tag.
 
 **Line endings.** This repo's `.gitattributes` gives every checkout LF line endings, so the SHA-256
-column holds for any clone. The P0.5 draft of this table, and the W01–W09 evidence manifest, list
-SHA-256 values of a Windows checkout with `core.autocrlf=true` (CRLF bytes) of the same git blobs,
-for example `fe4575bb…506d` for `service.py`. Python reads both forms the same way.
+column holds for any clone. A Windows checkout with `core.autocrlf=true` of the same git blobs has
+CRLF bytes and other SHA-256 values; Python reads both forms the same way.
 
-This folder is the lab's own copy of the contract, released with `warehouse-v1.0.0`. The agent vendors it
-under `integrations/warehouse/contract/` (P1.3).
+This folder is the lab's own copy of the contract. The agent vendors it under
+`integrations/warehouse/contract/` (agent plan task C2a).
 
-**Version detection.** v1 reports no version. A consumer recognizes v1 by the exact key sets of
-`/health`, `/rules` and `/events` (see the schemas). `warehouse-v1.1.0` (P4.6) adds `contract_version`
-to `/ready` only and leaves the other key sets unchanged.
+## What changed from version 1
+
+| Response | Version 1 keys | Version 2 adds |
+| --- | --- | --- |
+| `GET /ready` 200 | `ready`, `service`, `run_id` | `contract_version`, and `peers` with each peer's run ID (G1) |
+| `POST /control` 200 | `run_id`, `before`, `after` | `event_sequence`, the range of events the control produced (G2) |
+| `POST /operator/step` 200 | `run_id`, `orders_accepted`, `requests` | `event_sequence`, the range of events the step produced (G2) |
+| Every JSON error body | `error` | `code`, always; `peer` and `cause` for a failure in a chain of service calls (G4) |
+
+Requests, routes, statuses, error messages, events, `/health`, `/rules` and `/events` don't change.
+Every version 1 schema forbids unlisted keys, and a consumer that checks exact key sets rejects the
+new responses, so the change is breaking and takes MAJOR 2. Schema IDs are
+`urn:bounded-response-docker:warehouse:v2:*`.
+
+## Versioning and compatibility
+
+- **Detection.** The coordinator's `/ready` reports `contract_version`, `"2.0.0"` in this release. A
+  consumer reads the MAJOR and refuses to act on any MAJOR it doesn't support. A version 1 lab
+  reports no version: its `/ready` has exactly `ready`, `service` and `run_id`.
+- **Within version 2,** a MINOR release may add read routes, `/control` action/target pairs,
+  `/operator/step` activities and event variants. The key set of an existing response never changes
+  within a MAJOR. Changing one, or removing anything, takes a new MAJOR. A consumer must not assume
+  the lists of actions, activities and event variants are final: it never sends one it doesn't know,
+  and it handles an event variant it doesn't know explicitly, for example by failing closed.
+- `contract_version` is this contract's version. A release that changes the contract sets it to the
+  release's version, and its MAJOR always equals the MAJOR of the `warehouse-v*` tag.
 
 ## Listeners
 
@@ -46,15 +69,16 @@ calls them.
 
 **Credential.** The coordinator writes one random token to `/state/control-token` (mode 600, in the
 `runtime` volume) at boot, and a coordinator restart rotates it. The same token authorizes control,
-operator and peer routes. `warehouse-v1.1.0` (P4.6) replaces it with separate identities for the adapter,
-the operator and peers.
+operator and peer routes. Separate identities for the adapter, the operator and peers are planned
+for a later release (agent plan task P4.6, stretch).
 
 ## Rules for every request
 
 - Every response body is one JSON object with `Content-Type: application/json`, except that an
   unsupported HTTP method (`PUT`, `DELETE`, `HEAD`, ...) gets `501` with an HTML body.
-- Errors use `{"error": "<message>"}` ([error.schema.json](schemas/error.schema.json)). The message
-  set is fixed; classify by status plus exact message (see the error catalog).
+- Errors use `{"error": "<message>", "code": "<code>"}`, plus `peer` and `cause` for a failure in a
+  chain of service calls ([error.schema.json](schemas/error.schema.json)). Classify by status plus
+  `code`; the message is for people. Each message has exactly one code (see the error catalog).
 - Every `POST` must carry `Authorization: Bearer <token>`, compared in constant time (else `401
   "Unauthorized"`). It must have no query string (`400 "Query not accepted"`) and a body of 1–4096
   bytes (`400 "Body must be 1-4096 bytes"`). The body must parse as JSON (`400 "Malformed
@@ -64,7 +88,11 @@ the operator and peers.
   else `409 "Run is stale or reset is incomplete"`. A reset creates a new random 24-hex run ID and
   restarts event numbering.
 - Services call each other with a 5-second timeout. A peer's HTTP error comes back with the peer's
-  status and `"Peer rejected request"`; an unreachable peer gives `503 "Peer unavailable"`.
+  status, `"Peer rejected request"` and code `peer_rejected`; an unreachable peer gives `503 "Peer
+  unavailable"` and code `peer_unavailable`. Both name in `peer` the deepest service that failed, and
+  `peer_rejected` carries that service's own code in `cause`. For example, a probe whose helper
+  request reaches a restarted gateway gets `409` with `{"error": "Peer rejected request", "code":
+  "peer_rejected", "peer": "gateway", "cause": "run_stale"}`.
 - State reads (`/health`, `/rules`) carry no server timestamp.
 - State is in memory. After any container restart, the operator must reset before the lab is
   consistent again.
@@ -73,14 +101,20 @@ the operator and peers.
 
 ### `GET /ready`
 
-`200` body: `{"ready": true, "service": "orders", "run_id": <run ID or null>}`
-([ready.schema.json](schemas/ready.schema.json)). The coordinator first calls `/ready` on the
-workstation, gateway and external services; if one fails, `/ready` returns that failure instead
-(`503 "Peer unavailable"` or the peer's status). `run_id` is `null` until the first reset after
-coordinator boot.
+`200` body ([ready.schema.json](schemas/ready.schema.json)):
 
-**Limit (G1):** a peer that restarted answers `200` even though it has lost its run. `/ready` does not
-show peer run IDs, so it cannot prove the peers share the coordinator's run.
+| Field | Meaning |
+| --- | --- |
+| `ready` | Always `true` |
+| `service` | Always `orders` |
+| `run_id` | Coordinator run, or `null` until the first reset after coordinator boot |
+| `contract_version` | This contract's version, `"2.0.0"` |
+| `peers` | Exactly `workstation`, `gateway` and `external`, each with that peer's own run ID |
+
+The coordinator first calls `/ready` on the workstation, gateway and external services; if one
+fails, `/ready` returns that failure instead (`503 "Peer unavailable"`). A peer that restarted still
+answers, but it has lost its run: `peers` shows `null` for it until the next reset (G1, closed). The
+lab is consistent only when `run_id` is not `null` and every peer's run ID equals it.
 
 ### `GET /health`
 
@@ -183,26 +217,33 @@ control scope"`.
 
 On success the coordinator reads the peer's state (`/rules` or the workstation's health), applies the
 control, and emits one `control_changed` event. It then returns `200` with `{"run_id", "before",
-"after"}`, holding two gateway rules or two workstation states (`#/$defs/response`). The control
-sets the requested state idempotently, but **every accepted request emits `control_changed`**, even
-one that changes nothing (G3).
+"after", "event_sequence"}` (`#/$defs/response`). `before` and `after` hold two gateway rules or two
+workstation states. `event_sequence` is `{"after": n, "last": m}`: the control produced exactly the
+events with a sequence greater than `n` and at most `m` (G2, closed). The control sets the requested
+state idempotently, but **every accepted request emits `control_changed`**, even one that changes
+nothing (G3).
 
 If the operator armed a fault, the first block or isolation afterwards makes the order service
-unavailable and emits `health_condition` with `available: false`. The `200` is not a verified
-outcome: it shows rule or connection state, not mission health. There is no operation ID; a consumer
-reconciles a lost response from the `control_changed` event and a state read-back.
+unavailable and emits `health_condition` with `available: false`, inside the control's
+`event_sequence`. The `200` is not a verified outcome: it shows rule or connection state, not
+mission health. There is no operation ID; a consumer reconciles a lost response from the
+`control_changed` event and a state read-back.
 
 ### `POST /operator/step`
 
 Request `{"run_id", "activity"}`, where `activity` is `orders`, `helper` or `bulk`
 ([operator.schema.json](schemas/operator.schema.json), `#/$defs/step_request`). The workstation
 attempts two orders. `helper` adds one archive request and `bulk` adds three, each with a
-`process_start`. The response is `{"run_id", "orders_accepted": 0–2, "requests": [outcome, ...]}`
-(`#/$defs/step_response`).
+`process_start`. The response is `{"run_id", "orders_accepted": 0–2, "requests": [outcome, ...],
+"event_sequence": {"after": n, "last": m}}` (`#/$defs/step_response`). The step produced exactly the
+events with a sequence greater than `n` and at most `m` (G2, closed). The lab handles control and
+operator requests one at a time, so no other request's events fall in that range. Events in the
+range can already have left the 256-event retention window; compare with `dropped_events`.
 
 An isolated workstation emits `control_denial` and returns `orders_accepted: 0, requests: []`. The
 run allows 12 steps (`409 "Run step budget exhausted"`), and the order service accepts at most 24
-orders per run.
+orders per run. A step that fails part-way, for example on a peer failure, returns an error and no
+`event_sequence`, but the events it emitted before the failure remain.
 
 ### `POST /operator/reset`, `/operator/authorize`, `/operator/fault`
 
@@ -227,42 +268,52 @@ These are trusted-operator routes ([operator.schema.json](schemas/operator.schem
 
 Everything else is refused before sending: reset, authorize, fault, `bulk`, isolation, reconnection
 and `/internal/*`. This is the agent's response verification contract rule C10, narrowed by the
-agent's reviewed policy `POL-WH-RESPONSE`.
+agent's reviewed policy `POL-WH-RESPONSE`. Version 2 changes none of these routes.
 
 ## Error catalog
 
-| Status | Message | Where | Consumer action |
-| --- | --- | --- | --- |
-| 400 | `Invalid request` | Body not an object; `/events` key unknown, repeated or out of range | Fix the request; never retry unchanged |
-| 400 | `Unexpected or missing fields` | Body fields differ from the route's exact set | Same |
-| 400 | `Malformed request` | Body is not JSON | Same |
-| 400 | `Query not accepted` | `POST` with a query string | Same |
-| 400 | `Body must be 1-4096 bytes` | Empty or oversized `POST` body | Same |
-| 400 | `Invalid event bounds` | Non-integer `limit` or `after` | Same |
-| 400 | `Unsupported action` | Unknown `/control` action | Same |
-| 400 | `Target is outside control scope` | Action and target don't pair | Same |
-| 401 | `Unauthorized` | Missing or wrong token | Stop and alert the operator: credential provisioning failed |
-| 404 | `Unknown read route`, `No read routes on control listener`, `Unknown control route`, `Unknown route` | Wrong path or listener | Fix the request |
-| 409 | `Run is stale or reset is incomplete` | Run changed, reset in progress, or coordinator restarted | The approval is void for this run |
-| 409 | `Run changed` | `/events` guard or reset with the wrong run | Same |
-| 409 | `Run step budget exhausted` | 12 steps used | No probe possible; deny or report |
-| 409 | `Authorization already recorded` | Second authorize in a run | Operator error |
-| 4xx/5xx | `Peer rejected request` | A peer refused an internal call, often because it lost its run | Re-read state before deciding (no blind retry) |
-| 503 | `Peer unavailable`, `Service unavailable` | A peer or the service is down | Same |
-| 409/400/404 | `Peer run changed`, `Step budget exhausted`, `Order budget exhausted`, `Unknown destination`, `Unknown internal route` | Peer routes only; can surface through `Peer rejected request` | Not returned directly by agent routes |
+Every error body has `error` and `code`. The codes are `invalid_request`, `malformed_request`,
+`unauthorized`, `not_found`, `unsupported_action`, `target_out_of_scope`, `run_stale`,
+`run_changed`, `step_budget_exhausted`, `conflict`, `peer_run_changed`, `peer_rejected`,
+`peer_unavailable` and `unavailable`.
 
-## Known gaps (unchanged in v1)
+| Status | Message | `code` | Where | Consumer action |
+| --- | --- | --- | --- | --- |
+| 400 | `Invalid request` | `invalid_request` | Body not an object; `/events` key unknown, repeated or out of range | Fix the request; never retry unchanged |
+| 400 | `Unexpected or missing fields` | `invalid_request` | Body fields differ from the route's exact set | Same |
+| 400 | `Query not accepted` | `invalid_request` | `POST` with a query string | Same |
+| 400 | `Body must be 1-4096 bytes` | `invalid_request` | Empty or oversized `POST` body | Same |
+| 400 | `Invalid event bounds` | `invalid_request` | Non-integer `limit` or `after` | Same |
+| 400 | `Malformed request` | `malformed_request` | Body is not JSON | Same |
+| 400 | `Unsupported action` | `unsupported_action` | Unknown `/control` action | Same |
+| 400 | `Target is outside control scope` | `target_out_of_scope` | Action and target don't pair | Same |
+| 401 | `Unauthorized` | `unauthorized` | Missing or wrong token | Stop and alert the operator: credential provisioning failed |
+| 404 | `Unknown read route`, `No read routes on control listener`, `Unknown control route`, `Unknown route` | `not_found` | Wrong path or listener | Fix the request |
+| 409 | `Run is stale or reset is incomplete` | `run_stale` | Run changed, reset in progress, or coordinator restarted | The approval is void for this run |
+| 409 | `Run changed` | `run_changed` | `/events` guard or reset with the wrong run | Same |
+| 409 | `Run step budget exhausted` | `step_budget_exhausted` | 12 steps used | No probe possible; deny or report |
+| 409 | `Authorization already recorded` | `conflict` | Second authorize in a run | Operator error |
+| The peer's | `Peer rejected request` | `peer_rejected`, with `peer` and, when the peer sent one, `cause` | A peer refused an internal call, often because it lost its run (`cause` `run_stale`) | Re-read state before deciding (no blind retry) |
+| 503 | `Peer unavailable` | `peer_unavailable`, with `peer` | A peer is down | Same |
+| 503 | `Service unavailable` | `unavailable` | The service could not read its credential or another local resource | Same |
 
-| # | Gap | Consumer rule |
+Peer routes only, outside this contract: `Peer run changed` (409, `peer_run_changed`), `Step budget
+exhausted` (409, `step_budget_exhausted`), `Order budget exhausted` (409, `conflict`), `Unknown
+destination` (400, `invalid_request`) and `Unknown internal route` (404, `not_found`). An agent route
+never returns them directly; their code can reach a client as the `cause` of `peer_rejected`.
+
+## Known gaps
+
+| # | Gap | Status and consumer rule |
 | --- | --- | --- |
-| G1 | `/ready` is 200 after a peer restart | Also compare `run_id` on `/health`, `/health.workstation` and `/rules` |
-| G2 | A step's response doesn't name the events it produced | Judge by events after a recorded cursor; a foreign step is undetectable |
-| G3 | A duplicate control emits `control_changed` | Read state first; deny a control that is already in effect |
-| G4 | Errors are free text | Classify by exact message |
-| — | `/events` is a tail with 256-event retention | Fail closed on `truncated`, `dropped_events` or gaps |
-| — | `/control` has no operation ID | Reconcile a lost response by event plus read-back; never resend blindly |
-| — | One credential for all routes | Replaced by scoped identities in `warehouse-v1.1.0` (P4.6) |
-| F1 | `verify.py --local` mode fails | Fixed in `warehouse-v1.0.1`; in `warehouse-v1.0.0` only the Docker and in-process modes pass |
+| G1 | In version 1, `/ready` was 200 after a peer restart and couldn't show it | **Closed in version 2.** Require every run ID in `/ready.peers` to equal `run_id` |
+| G2 | In version 1, a step or control response didn't name the events it produced | **Closed in version 2.** Judge a step or control by the events in its `event_sequence` |
+| G3 | A duplicate control emits `control_changed` | Open. Read state first; deny a control that is already in effect |
+| G4 | In version 1, errors were free text | **Closed in version 2.** Classify by status and `code`; `peer` and `cause` locate a failure in a chain |
+| — | `/events` is a tail with 256-event retention | Open. Fail closed on `truncated`, `dropped_events` or gaps |
+| — | `/control` has no operation ID | Open. Reconcile a lost response by event plus read-back; never resend blindly |
+| — | One credential for all routes | Open. Scoped identities are planned for a later release (agent plan task P4.6, stretch) |
+| F1 | `verify.py --local` failed in `warehouse-v1.0.0` | Fixed in `warehouse-v1.0.1` |
 
 ## Files
 
@@ -280,19 +331,32 @@ agent's reviewed policy `POL-WH-RESPONSE`.
 | --- | --- |
 | `events-w01-initial.json`, `health-w01-initial.json`, `rules-w01-initial.json` | Evidence W01 (normal run), copied unchanged |
 | `rules-w06-after-block.json`, `health-w06-after-block-probe.json`, `events-w06-after-unblock-probe.json` | Evidence W06 (block, probe, unblock, probe), copied unchanged |
-| `ready.json`, `control-block-response.json`, `control-isolate-response.json`, `step-helper-denied-response.json`, `health-workstation-isolated.json`, `events-every-event-type.json`, `errors.json` | Live captures from the lab, 2026-11-09, for routes W01 and W06 don't record |
+| `health-workstation-isolated.json`, `events-every-event-type.json` | Live captures from the version 1 lab, 2026-11-09; version 2 doesn't change their shape |
+| `ready.json`, `control-block-response.json`, `control-isolate-response.json`, `step-helper-denied-response.json`, `errors.json` | Live captures from the version 2 lab, 2026-11-11. `errors.json` holds 28 cases: the 24 of version 1, and four failures in a chain of service calls, with the gateway stopped or restarted |
 
 ## Validation record
 
-On 2026-11-09, the lab was built from the agent repo's Windows checkout of these files (CRLF bytes of
-the same git blobs; see Line endings above) and exercised through every route. The following all validated against these schemas:
+On 2026-11-11, the lab was built from this release's files and run in Docker Desktop 29.7.2
+(Compose v5.3.1) on Windows 11. A script drove every route from inside the `orders` container, so
+the credential never left it, and the results were validated on the host with Python's `jsonschema`
+4.26.0 (Draft 2020-12). All of the following validated against these schemas:
 
-- the 13 examples;
-- 57 live JSON responses: 33 successes and 24 error cases covering every message an agent route can
-  return;
-- all 70 events, health and rules files in evidence W01–W09.
+- the 13 examples, including the 28 error cases in `errors.json`;
+- 105 live responses, 71 successes and 34 errors. They cover every read route; `/control` with all
+  four actions; `/operator/step` with all three activities, including an isolated workstation and an
+  active order fault; reset, authorize and fault; `/ready` with every peer on the run and with a
+  restarted gateway (`peers.gateway` `null`); and `/health` with the workstation stopped (the
+  unreachable form);
+- live error bodies for 24 of the 25 messages and 13 of the 14 codes, from both listeners, from peer
+  routes, and from service chains with the gateway stopped or restarted;
+- every event variant in the schema, 13 combinations of type, source and outcome, all observed live.
+  The gateway's `failed` connection was produced with the receiver stopped;
+- all 70 events, health and rules files in evidence W01–W09 in the agent repository. Version 2
+  doesn't change their shape.
 
-Twelve event variants were observed live. The gateway `failed` connection, which needs a stopped
-receiver, and the unreachable-workstation form of `/health` are documented from the code only.
-Three hand-made invalid bodies were rejected as expected. The validation script was not committed.
-`warehouse-v1.0.0` adds no contract test; the agent's P1.3 adds a hash-match test for its vendored copy.
+Only `Service unavailable` (`unavailable`), which needs an unreadable credential file, is documented
+from the code alone. Thirteen hand-made invalid bodies were rejected as expected. They include the
+version 1 form of every changed response, and error bodies with a wrong or unknown `code` or a
+misplaced `peer` or `cause`. The validation script isn't committed. The lab's own drift check is
+`verify.py`: it asserts the exact key sets of `/ready`, a `/control` response, a step response and
+an error body, in all three of its modes.

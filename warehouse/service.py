@@ -16,6 +16,8 @@ from pathlib import Path
 
 DESTINATION = "archive.example.test"
 ASSET = "workstation-07"
+# The API version in contract/README.md. Only the coordinator's /ready reports it.
+CONTRACT_VERSION = "2.0.0"
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
 URLS = {name: os.getenv(name.upper() + "_URL", "http://" + name + ":8000")
         for name in ("orders", "workstation", "gateway", "external")}
@@ -131,6 +133,7 @@ class Lab:
         if path == "/ready":
             result = {"ready": True, "service": self.role, "run_id": self.run_id}
             if self.role == "orders":
+                result["contract_version"] = CONTRACT_VERSION
                 # Each peer's run ID exposes a restarted (inactive) peer that still answers.
                 result["peers"] = {peer: request(URLS[peer] + "/ready")["run_id"]
                                    for peer in ("workstation", "gateway", "external")}
