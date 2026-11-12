@@ -39,15 +39,20 @@ All of them also run on demand.
 | --- | --- | --- |
 | [`repo.yml`](.github/workflows/repo.yml) | Every push and pull request | `billing-guard`: the check above |
 | [`warehouse.yml`](.github/workflows/warehouse.yml) | Changes under `warehouse/` | `offline` (no Docker): `verify.py --in-process` with Python 3.14. `docker` (after `offline`): checks that the Docker engine is up and ports 8765/8766 are free, then `docker compose` `config --quiet`, `build`, `up -d --wait`, `exec orders python demo.py ready` and `reset`, `exec orders python verify.py`, and always `down --volumes` |
-| `orders.yml` | Changes under `orders/` | Added with the orders app |
+| [`orders.yml`](.github/workflows/orders.yml) | Changes under `orders/` | `checks`: checks that the Docker engine is up, builds the image's `test` stage, and runs it with networking off (ruff and the unit tests). `stack` (after `checks`): creates throwaway secrets, then `docker compose` `config --quiet`, a check that published ports are loopback-only and avoid 8000, 8765 and 8766, `build`, `up -d --wait`, a health check through `exec api`, and always `down --volumes` |
 
 The warehouse Docker job runs in `warehouse/` with its own Compose project,
 `warehouse-ci`, so it never stops or deletes a lab you started by hand (project
 `warehouse-demo`). The host ports are shared, though: if your lab is running,
 the job fails at once with a message saying so, and leaves your lab alone.
 
-No job needs a secret. The checkout doesn't keep the GitHub token
-(`persist-credentials: false`).
+The orders `stack` job likewise uses its own project, `orders-ci`, never
+`orders-platform`. The orders stack publishes no host port, so it can run while
+your own orders stack or the warehouse lab is up.
+
+No job needs a repository secret. The orders `stack` job generates throwaway app
+secrets in the runner's temporary folder and deletes them when it ends. The
+checkout doesn't keep the GitHub token (`persist-credentials: false`).
 
 ## What the runner machine needs
 
@@ -130,7 +135,11 @@ way in `C:\actions-runner\bounded-response-agent`.
 - Stop a warehouse lab you started by hand (`docker compose down`, from
   `warehouse/`) before CI's warehouse Docker job runs.
 - If a cancelled run leaves CI containers behind, remove only CI's project,
-  from `warehouse/`: `docker compose -p warehouse-ci down --volumes`.
+  from `warehouse/`: `docker compose -p warehouse-ci down --volumes`. For the
+  orders stack, run `docker compose -p orders-ci down --volumes` from a folder
+  with no `compose.yaml`, such as your home folder. Its throwaway secrets are in
+  the runner's temporary folder, which the runner empties at the start and end
+  of every job.
 
 ## A $0 backstop
 

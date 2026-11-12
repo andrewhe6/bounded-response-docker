@@ -1,0 +1,153 @@
+name: Orders checks
+
+# Billing rule: every job runs only on the team's self-hosted runner. GitHub-hosted
+# runners draw metered minutes on private repositories, so no job may use one.
+# tests/test_ci_workflows.py enforces this offline. See CI_SETUP.md.
+# Runs only when the orders platform or this workflow changes.
+
+on:
+  push:
+    branches: ['**']
+    paths: ['orders/**', '.github/workflows/orders.yml']
+  pull_request:
+    paths: ['orders/**', '.github/workflows/orders.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orders-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: powershell
+    working-directory: orders
+
+jobs:
+  checks:
+    name: Lint and unit tests (test image)
+    runs-on: [self-hosted, bounded-response]
+    timeout-minutes: 15
+    env:
+      CI_TEST_IMAGE: orders-ci-test
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require a running Docker engine
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker info *> $null
+          if ($LASTEXITCODE) {
+            Write-Output '::error::The Docker engine is not reachable. Start Docker Desktop on the runner machine, then re-run this job.'
+            exit 1
+          }
+      - name: Build the test image
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker build --target test -t $env:CI_TEST_IMAGE .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run ruff and the unit tests with networking off
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker run --rm --network none $env:CI_TEST_IMAGE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Remove the test image
+        if: always()
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker image rm --force $env:CI_TEST_IMAGE *> $null
+          exit 0
+
+  stack:
+    name: Docker Compose / health
+    needs: checks
+    runs-on: [self-hosted, bounded-response]
+    timeout-minutes: 20
+    env:
+      # CI's own Compose project name, so CI never touches a stack started by hand
+      # (project orders-platform). The stack publishes no host port, so the two can
+      # run side by side.
+      CI_PROJECT: orders-ci
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require a running Docker engine
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker info *> $null
+          if ($LASTEXITCODE) {
+            Write-Output '::error::The Docker engine is not reachable. Start Docker Desktop on the runner machine, then re-run this job.'
+            exit 1
+          }
+      - name: Create throwaway secrets outside the checkout
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'orders-ci-secrets'
+          if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir }
+          & .\scripts\new-secrets.ps1 -SecretsDir $dir
+          # Later steps read the folder from the environment; UTF-8 without a BOM.
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "ORDERS_SECRETS_DIR=$dir`n")
+      - name: Validate the Compose file
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT config --quiet
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check that host ports are loopback-only and don't overlap
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $json = docker compose -p $env:CI_PROJECT config --format json | Out-String
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $config = $json | ConvertFrom-Json
+          # 8000 is the agent's dashboard; 8765 and 8766 are the warehouse lab.
+          $reserved = @('8000', '8765', '8766')
+          $bad = @()
+          foreach ($service in $config.services.PSObject.Properties) {
+            if (-not ($service.Value.PSObject.Properties.Name -contains 'ports')) { continue }
+            foreach ($port in @($service.Value.ports)) {
+              if ($port.host_ip -ne '127.0.0.1') { $bad += "$($service.Name) publishes $($port.published) on '$($port.host_ip)', not 127.0.0.1" }
+              if ($reserved -contains [string]$port.published) { $bad += "$($service.Name) publishes reserved port $($port.published)" }
+            }
+          }
+          if ($bad) {
+            foreach ($line in $bad) { Write-Output "::error::$line" }
+            exit 1
+          }
+          Write-Output 'Published ports are loopback-only and avoid 8000, 8765 and 8766.'
+      - name: Build the image
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Start and wait for the health checks
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT up -d --wait --wait-timeout 120
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check the API's health endpoint
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5).read().decode())"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Show recent service logs
+        if: failure()
+        run: |
+          $ErrorActionPreference = 'Continue'
+          docker compose -p $env:CI_PROJECT logs --tail 50
+      - name: Tear down CI's own project, its volume and its secrets
+        if: always()
+        run: |
+          $ErrorActionPreference = 'Continue'
+          # By project name only, so it works even if the secrets step failed.
+          Push-Location $env:RUNNER_TEMP
+          docker compose -p $env:CI_PROJECT down --volumes
+          $code = $LASTEXITCODE
+          Pop-Location
+          $dir = Join-Path $env:RUNNER_TEMP 'orders-ci-secrets'
+          if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir }
+          exit $code
