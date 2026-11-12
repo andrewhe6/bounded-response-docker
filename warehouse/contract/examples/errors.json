@@ -2,145 +2,204 @@
   "step_budget": {
     "status": 409,
     "body": {
-      "error": "Run step budget exhausted"
+      "error": "Run step budget exhausted",
+      "code": "step_budget_exhausted"
     }
   },
   "unknown_field": {
     "status": 400,
     "body": {
-      "error": "Unexpected or missing fields"
+      "error": "Unexpected or missing fields",
+      "code": "invalid_request"
     }
   },
   "unsupported_action": {
     "status": 400,
     "body": {
-      "error": "Unsupported action"
+      "error": "Unsupported action",
+      "code": "unsupported_action"
     }
   },
   "wrong_target": {
     "status": 400,
     "body": {
-      "error": "Target is outside control scope"
+      "error": "Target is outside control scope",
+      "code": "target_out_of_scope"
     }
   },
   "no_token": {
     "status": 401,
     "body": {
-      "error": "Unauthorized"
+      "error": "Unauthorized",
+      "code": "unauthorized"
     }
   },
   "bad_token": {
     "status": 401,
     "body": {
-      "error": "Unauthorized"
+      "error": "Unauthorized",
+      "code": "unauthorized"
     }
   },
   "stale_run": {
     "status": 409,
     "body": {
-      "error": "Run is stale or reset is incomplete"
+      "error": "Run is stale or reset is incomplete",
+      "code": "run_stale"
     }
   },
   "unknown_control_route": {
     "status": 404,
     "body": {
-      "error": "Unknown control route"
+      "error": "Unknown control route",
+      "code": "not_found"
     }
   },
   "get_on_control": {
     "status": 404,
     "body": {
-      "error": "No read routes on control listener"
+      "error": "No read routes on control listener",
+      "code": "not_found"
     }
   },
   "unknown_read_route": {
     "status": 404,
     "body": {
-      "error": "Unknown read route"
+      "error": "Unknown read route",
+      "code": "not_found"
     }
   },
   "events_limit_zero": {
     "status": 400,
     "body": {
-      "error": "Invalid request"
+      "error": "Invalid request",
+      "code": "invalid_request"
     }
   },
   "events_limit_text": {
     "status": 400,
     "body": {
-      "error": "Invalid event bounds"
+      "error": "Invalid event bounds",
+      "code": "invalid_request"
     }
   },
   "events_unknown_key": {
     "status": 400,
     "body": {
-      "error": "Invalid request"
+      "error": "Invalid request",
+      "code": "invalid_request"
     }
   },
   "events_repeated_key": {
     "status": 400,
     "body": {
-      "error": "Invalid request"
+      "error": "Invalid request",
+      "code": "invalid_request"
     }
   },
   "events_negative_after": {
     "status": 400,
     "body": {
-      "error": "Invalid request"
+      "error": "Invalid request",
+      "code": "invalid_request"
     }
   },
   "events_run_changed": {
     "status": 409,
     "body": {
-      "error": "Run changed"
+      "error": "Run changed",
+      "code": "run_changed"
     }
   },
   "query_on_post": {
     "status": 400,
     "body": {
-      "error": "Query not accepted"
+      "error": "Query not accepted",
+      "code": "invalid_request"
     }
   },
   "empty_body": {
     "status": 400,
     "body": {
-      "error": "Body must be 1-4096 bytes"
+      "error": "Body must be 1-4096 bytes",
+      "code": "invalid_request"
     }
   },
   "large_body": {
     "status": 400,
     "body": {
-      "error": "Body must be 1-4096 bytes"
+      "error": "Body must be 1-4096 bytes",
+      "code": "invalid_request"
     }
   },
   "malformed_json": {
     "status": 400,
     "body": {
-      "error": "Malformed request"
+      "error": "Malformed request",
+      "code": "malformed_request"
     }
   },
   "non_object": {
     "status": 400,
     "body": {
-      "error": "Invalid request"
+      "error": "Invalid request",
+      "code": "invalid_request"
     }
   },
   "authorize_twice": {
     "status": 409,
     "body": {
-      "error": "Authorization already recorded"
+      "error": "Authorization already recorded",
+      "code": "conflict"
     }
   },
   "reset_wrong_run": {
     "status": 409,
     "body": {
-      "error": "Run changed"
+      "error": "Run changed",
+      "code": "run_changed"
     }
   },
   "post_on_read_listener": {
     "status": 404,
     "body": {
-      "error": "Unknown route"
+      "error": "Unknown route",
+      "code": "not_found"
+    }
+  },
+  "peer_unavailable": {
+    "status": 503,
+    "body": {
+      "error": "Peer unavailable",
+      "code": "peer_unavailable",
+      "peer": "gateway"
+    }
+  },
+  "peer_chain_unavailable": {
+    "status": 503,
+    "body": {
+      "error": "Peer rejected request",
+      "code": "peer_rejected",
+      "peer": "gateway",
+      "cause": "peer_unavailable"
+    }
+  },
+  "peer_rejected": {
+    "status": 409,
+    "body": {
+      "error": "Peer rejected request",
+      "code": "peer_rejected",
+      "peer": "gateway",
+      "cause": "run_stale"
+    }
+  },
+  "peer_chain_rejected": {
+    "status": 409,
+    "body": {
+      "error": "Peer rejected request",
+      "code": "peer_rejected",
+      "peer": "gateway",
+      "cause": "run_stale"
     }
   }
 }
