@@ -3,6 +3,33 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v2.0.0 (2026-11-11)
+
+API version 2. It adopts lab gaps G1, G2 and G4: lab pull request #4 merged
+their code into `main` after `warehouse-v1.0.1`, and this release gives it a
+contract. **Breaking** for every version 1 consumer that checks exact key sets.
+The agent's warehouse code is one of them: use `warehouse-v1.0.1` with the agent
+until its plan task C2 moves it to version 2.
+
+- **Breaking:** `GET /ready` adds `contract_version` (`"2.0.0"`) and `peers`,
+  each peer's run ID, `null` for a peer that restarted and has not been reset
+  (G1).
+- **Breaking:** `POST /control` and `POST /operator/step` responses add
+  `event_sequence`, `{"after": n, "last": m}`, the range of events the call
+  produced (G2).
+- **Breaking:** every error body adds a machine-readable `code`, plus `peer` and
+  `cause` for a failure in a chain of service calls (G4). Messages and statuses
+  are unchanged.
+- **Changed** `contract/` to version 2: schema IDs
+  `urn:bounded-response-docker:warehouse:v2:*`, the four changed schemas, an
+  error catalog with every code, the compatibility rule for 2.x releases,
+  recaptured examples and a new validation record.
+- **Added** drift checks to `verify.py`. It asserts the exact key sets of
+  `/ready`, a `/control` response, a step response and an error body, in all
+  three modes.
+- Requests, routes, events, `/health`, `/rules` and `/events` are unchanged, and
+  so are `demo.py`, `compose.yaml` and the `Dockerfile`.
+
 ## warehouse-v1.0.1 (2026-11-10)
 
 - **Fixed** `verify.py --local` (contract gap F1). The verifying process now

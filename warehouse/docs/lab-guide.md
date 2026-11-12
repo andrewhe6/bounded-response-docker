@@ -70,7 +70,9 @@ reset leaves the coordinator inactive; repair service readiness and reset again.
 
 The full verification script resets the environment, exercises all eight
 requested behaviors plus scope/authentication/budget checks, and leaves a clean
-run on success. It uses trusted operator access, never chooses a response on
+run on success. It also asserts the exact key sets that contract version 2
+fixes, for `/ready`, a `/control` response, a step response and an error body,
+so drift from the contract fails it. It uses trusted operator access, never chooses a response on
 behalf of an agent, and exits nonzero on failure.
 
 ```powershell
@@ -209,14 +211,15 @@ or network settings are changed.
 
 ## API summary
 
-[contract/README.md](../contract/README.md) is the full specification: exact
-fields, error messages, known gaps, and JSON Schemas. In brief:
+[contract/README.md](../contract/README.md) is the full specification, version 2:
+exact fields, error messages and codes, the compatibility rule, known gaps, and
+JSON Schemas. In brief:
 
 Read evidence on port 8765:
 
 | Method/path | Result |
 | --- | --- |
-| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `peers` gives each peer's run ID (null after a peer restart until reset) |
+| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`2.0.0`); `peers` gives each peer's run ID (null after a peer restart until reset) |
 | `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard |
 | `GET /health` | Neutral run ID, aggregate mission health, order availability/count, workstation connectivity/steps, telemetry retention/drop counts |
 | `GET /rules` | Neutral run ID, exact destination, blocked boolean |
@@ -292,7 +295,8 @@ budgets are rejected (409). Error bodies carry `error` text and a machine-readab
 `code` (for example `run_stale`, `run_changed`, `step_budget_exhausted`,
 `target_out_of_scope`, `unsupported_action`, `unauthorized`). A failure inside a
 peer chain uses `peer_rejected` or `peer_unavailable` with `peer` (the service
-that failed) and `cause` (its code). Internal authenticated peer routes are for the
+that failed) and `cause` (its code). The contract's error catalog lists every
+message and code. Internal authenticated peer routes are for the
 lab's own services only and are not part of the API.
 
 ## Credential
@@ -313,8 +317,8 @@ outside agent evidence, and a scenario never invokes `/control` automatically.
 ## Verification status and limitations
 
 Before extraction, the team's baseline (November 2026) ran `verify.py` inside
-Docker successfully on both team laptops, against this exact code at its old
-location in the agent repository. CI repeats the Docker and in-process checks on
+Docker successfully on both team laptops, against version 1 of this code at its
+old location in the agent repository. CI repeats the Docker and in-process checks on
 every push that changes this folder; see [CI_SETUP.md](../../CI_SETUP.md).
 
 This is a small, single-operator lab with volatile state, modeled process
