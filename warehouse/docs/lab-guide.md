@@ -125,6 +125,30 @@ docker compose exec -T orders python demo.py scenario benign_bulk
 docker compose exec -T orders python demo.py events --limit 100
 ```
 
+### Suspicious activity on demand
+
+`attack <kind>` adds one suspicious activity to the **current** run, so the
+agent's automatic watch can detect it while you watch the dashboard. Each kind
+is a short alias for a step or a control the lab already models; none adds an
+API, event or behavior.
+
+| Kind | What it does | What the agent sees |
+| --- | --- | --- |
+| `exfil` | One `helper` step | A `warehouse-helper` process with unknown approval, and one completed upload to `archive.example.test` with its receipt |
+| `burst` | One `bulk` step | The same process, with three uploads in one step |
+| `covered-burst` | Records the run's approved change (once), then one `bulk` step | Three uploads that an approved change record covers: a benign lookalike |
+| `tamper` | `control block_one_destination` | A control changed outside the agent |
+
+```powershell
+docker compose exec -T orders python demo.py reset
+docker compose exec -T orders python demo.py attack exfil
+docker compose exec -T orders python demo.py attack burst
+```
+
+Each `exfil`, `burst` or `covered-burst` uses one of the run's 12 steps; start
+a new run with `reset` or a `scenario` when they run out. The agent's own
+verification probes need steps too.
+
 Normal steps contain order activity only. Suspicious steps additionally record
 a helper task with unknown approval status and one request to the unfamiliar
 destination. The benign bulk run records an operator-side change record before

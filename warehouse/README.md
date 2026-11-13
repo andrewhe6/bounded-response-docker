@@ -53,6 +53,7 @@ Run these from this folder as `docker compose exec -T orders python demo.py
 | --- | --- |
 | `scenario normal`, `suspicious`, `benign_bulk`, `verification_failure` | Starts a new run and performs three steps of that kind |
 | `step orders`, `step helper`, `step bulk` | Performs one more step |
+| `attack exfil`, `burst`, `covered-burst`, `tamper` | Triggers one suspicious activity in the current run, for the agent's automatic watch to detect: an unapproved helper upload, three uploads in one step, a bulk upload under an approved change (a benign lookalike), or a block applied outside the agent |
 | `control block_one_destination`, `unblock_one_destination` | Blocks or unblocks the one external destination |
 | `control isolate_workstation`, `reconnect_workstation` | Isolates or reconnects the workstation |
 | `fault clear` | Clears an injected order-service fault |

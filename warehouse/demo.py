@@ -6,6 +6,15 @@ import time
 
 from service import ACTIVITIES, CONTROLS, Rejected, request
 
+# Short operator aliases for the suspicious activities the lab already models. Each acts on the
+# current run, as one step or one control; none adds an API, event or behavior.
+ATTACKS = {
+    "exfil": "an unapproved warehouse-helper uploads once to archive.example.test (one helper step)",
+    "burst": "the same helper uploads three times in one step (one bulk step)",
+    "covered-burst": "a bulk upload under a recorded, approved change: a benign lookalike",
+    "tamper": "archive.example.test is blocked from the lab CLI, outside the agent (one control)",
+}
+
 
 class Client:
     def __init__(self):
@@ -44,6 +53,25 @@ class Client:
                 time.sleep(0.25)
         raise RuntimeError("Readiness timed out")
 
+    def attack(self, kind):
+        run = self.run_id()
+        if kind == "exfil":
+            result = self.step("helper", run)
+        elif kind == "burst":
+            result = self.step("bulk", run)
+        elif kind == "covered-burst":
+            try:
+                self.mutate("/operator/authorize", {"run_id": run})
+            except Rejected as error:
+                if error.status != 409:  # 409: this run's change is already recorded
+                    raise
+            result = self.step("bulk", run)
+        elif kind == "tamper":
+            result = self.control("block_one_destination", run)
+        else:
+            raise ValueError("Unknown attack")
+        return {"attack": kind, "what": ATTACKS[kind], **result}
+
     def scenario(self, name, interval=0.2):
         run = self.reset()
         if name == "benign_bulk":
@@ -75,6 +103,11 @@ def main():
     scenario.add_argument("--interval", type=float, default=0.2)
     control = commands.add_parser("control")
     control.add_argument("action", choices=tuple(CONTROLS))
+    attack = commands.add_parser(
+        "attack", help="trigger one suspicious activity in the current run",
+        description="Trigger one suspicious activity in the current run: "
+                    + "; ".join(f"{name}: {what}" for name, what in ATTACKS.items()) + ".")
+    attack.add_argument("kind", choices=tuple(ATTACKS))
     fault = commands.add_parser("fault")
     fault.add_argument("operation", choices=("arm_after_action", "clear"))
     args = parser.parse_args()
@@ -85,6 +118,8 @@ def main():
         result = client.scenario(args.name, args.interval)
     elif args.command == "step":
         result = client.step(args.activity)
+    elif args.command == "attack":
+        result = client.attack(args.kind)
     elif args.command == "control":
         result = client.control(args.action)
     elif args.command == "fault":

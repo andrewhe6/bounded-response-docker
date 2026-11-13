@@ -32,7 +32,9 @@ alternatives. `/ready` reports `"contract_version": "2.1.0"`.
 - **Changed** the armed fault: it fires on the first forward control of any
   kind (block, restriction, disable, isolation), never on `activate_backup`.
   A reset clears the three new controls.
-- `demo.py` gains `controls`, `step reconcile` and the new control actions.
+- `demo.py` gains `controls`, `step reconcile`, the new control actions, and
+  `attack exfil|burst|covered-burst|tamper`: operator aliases for activities
+  the lab already models, for the agent's automatic watch to detect.
   `verify.py` gains a `PASS` group for each new control and for `/controls`.
 - `contract/` gains `controls.schema.json`, updated schemas, 12 new examples
   and one error case, all live captures, and a new validation record.
