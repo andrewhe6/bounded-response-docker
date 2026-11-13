@@ -3,6 +3,40 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v2.1.0 (2026-11-13)
+
+API version 2.1.0, a MINOR release: every addition is of a kind the version 2
+compatibility rule allows, and no existing response changes its key set. It
+adds the controls for the course description's remaining response
+alternatives. `/ready` reports `"contract_version": "2.1.0"`.
+
+- **Added** six `/control` pairs, each with one exact target:
+  `restrict_network_flow` and `allow_network_flow` on
+  `workstation-07/warehouse-helper>archive.example.test` (gateway),
+  `disable_account` and `enable_account` on `svc-warehouse-helper`, and
+  `activate_backup` and `restore_primary` on `order-intake` (workstation
+  service). Their responses carry two `/controls` views.
+- **Added** `GET /controls`: the state of the destination, the flow, the
+  account, the workstation and order intake. It answers only while the gateway
+  and the workstation are on the coordinator's run.
+- **Added** the `reconcile` step activity: two orders, then the approved
+  `inventory-reconciler` process sends one archive request.
+- **Added** event variants: archive requests name their process;
+  `control_denial` with reason `account disabled`; order connections from
+  `backup-station-01`; `control_changed` for the new pairs.
+- **Added** `409 "Primary intake is isolated"` (`conflict`) for
+  `restore_primary` while `workstation-07` is isolated.
+- **Changed** the meaning of `/health.healthy`: the active intake station must
+  be able to submit, so with the backup active an isolated `workstation-07`
+  leaves the mission healthy. The key set is unchanged.
+- **Changed** the armed fault: it fires on the first forward control of any
+  kind (block, restriction, disable, isolation), never on `activate_backup`.
+  A reset clears the three new controls.
+- `demo.py` gains `controls`, `step reconcile` and the new control actions.
+  `verify.py` gains a `PASS` group for each new control and for `/controls`.
+- `contract/` gains `controls.schema.json`, updated schemas, 12 new examples
+  and one error case, all live captures, and a new validation record.
+
 ## warehouse-v2.0.0 (2026-11-11)
 
 API version 2. It adopts lab gaps G1, G2 and G4: lab pull request #4 merged

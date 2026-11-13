@@ -22,7 +22,7 @@ ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "2.0.0"
+CONTRACT_VERSION = "2.1.0"
 # /control pairs: action -> (peer that applies it, exact target). The first four report the
 # peer's own state as before/after; the others report two /controls views (contract 2.1.0).
 CONTROLS = {"block_one_destination": ("gateway", DESTINATION),

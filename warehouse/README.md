@@ -39,11 +39,10 @@ inside the `orders` container. Notes for agent developers are in the agent
 repository's
 [docs/warehouse-integration.md](https://github.com/andrewhe6/bounded-response-agent/blob/main/docs/warehouse-integration.md).
 
-**Contract version.** This lab implements API version 2 (`warehouse-v2.0.0`
-on). The agent's warehouse code still expects version 1 until its plan task C2
-moves it to version 2. Until then, run the agent against `warehouse-v1.0.1`:
-`git clone --branch warehouse-v1.0.1
-https://github.com/andrewhe6/bounded-response-docker.git`.
+**Contract version.** This lab implements API version 2.1.0
+(`warehouse-v2.1.0`): six response controls with their reversals, a
+`GET /controls` read route and a `reconcile` step, on top of version 2.0.0.
+Run the agent against the lab tag its README pins.
 
 ## Operator commands
 

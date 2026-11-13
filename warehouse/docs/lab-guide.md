@@ -287,7 +287,7 @@ Read evidence on port 8765:
 
 | Method/path | Result |
 | --- | --- |
-| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`2.0.0`); `peers` gives each peer's run ID (null after a peer restart until reset) |
+| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`2.1.0`); `peers` gives each peer's run ID (null after a peer restart until reset) |
 | `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard |
 | `GET /health` | Neutral run ID, aggregate mission health, order availability/count, workstation connectivity/steps, telemetry retention/drop counts |
 | `GET /rules` | Neutral run ID, exact destination, blocked boolean |

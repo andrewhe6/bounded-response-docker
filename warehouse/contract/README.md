@@ -1,28 +1,28 @@
 # Warehouse lab API, version 2
 
-**Status: version 2.1.0, specified 2026-11-12.** Version 2.1.0 adds the controls for the course
-description's remaining response alternatives (decision D6 in the agent repository's plan): a flow
-restriction, an account disable and a backup order-intake station, each with its reversal, a
-`GET /controls` read route and a `reconcile` step activity. The agent plan's task C3a specifies it
-here before any code; C3b–C3d implement it, and C3e releases it as `warehouse-v2.1.0`. Every 2.1.0
-addition is marked "(2.1.0)" below. Until C3e, the hash table and the validation record below
-describe `warehouse-v2.0.0`.
+**Status: version 2.1.0, 2026-11-13, released as `warehouse-v2.1.0`.** Version 2.1.0 adds the
+controls for the course description's remaining response alternatives (decision D6 in the agent
+repository's plan): a flow restriction, an account disable and a backup order-intake station, each
+with its reversal, a `GET /controls` read route and a `reconcile` step activity. The agent plan's
+task C3a specified it before any code, C3b–C3d implemented it, and C3e released it. Every 2.1.0
+addition is marked "(2.1.0)" below.
 
 Version 2.0.0 (2026-11-11, `warehouse-v2.0.0`) adopted lab gaps G1, G2 and G4 (decision D7). Lab
 pull request #4 had already put their code on `main` without a contract change; that version gave
 it one. Version 2 replaces version 1, which `warehouse-v1.0.0` and `warehouse-v1.0.1` implement.
 
-The table lists the files in this repository's `warehouse/` folder at `warehouse-v2.0.0`:
+The table lists the files in this repository's `warehouse/` folder at `warehouse-v2.1.0`:
 
 | File in `warehouse/` | Git blob | SHA-256 (LF) |
 | --- | --- | --- |
-| `service.py` | `2cdd137fb586789f5c88542bd369186b4c1f1a18` | `9c77365bcb9f667007ed82fb7737415fd1b5c8fd2b179d7d6ada43a5436df11a` |
-| `demo.py` | `d1ae7c69c2d08c61ab81726f1e63692311375c34` | `b0f46164c371c12891aa3e09f4b5fafd6655dd2dada516d0d4474c5842ffabad` |
-| `verify.py` | `5ac7742ebfe8f2dd4aba5c398596967535677cf2` | `e70f9cd6abbf8983be9a66d74d20f8a0ebbe6f8194c96a4f64efcdfb4866c34d` |
+| `service.py` | `4caa1eb5003a22e07718e568118dd4c713fd34f7` | `5f8536d744b52d89f02416b87eed3a89ddeb0156ff97e44d1f766baec452b39c` |
+| `demo.py` | `84dbf2fa7c3dd84a7307c2aa9f26c9c3fe185d77` | `6824f1aff86be1a0ab5a5506c4b98982c4f3dc6c743487cec6a92c261102eae6` |
+| `verify.py` | `22d1c02f30a848958164bf5cef289970e04bf515` | `336f21f1c93ebeb427719d2c9769357f4b084700d08d245dac7ac73f68e378a3` |
 | `compose.yaml` | `842aa045aa07ff07a081530e2c5645cdeea3aac1` | `9b42ad6274498d3658de9099d56404be70ee325de69476b3bff2ab7b5d163ffe` |
 | `Dockerfile` | `8b403d86dc98fd1773c395293369f677acf4d9e7` | `af85722c205320e1d4498a76f51a6acdacb76a845bc4fb1584880dc5b3e7c8f0` |
 
-`demo.py`, `compose.yaml` and `Dockerfile` are unchanged since `warehouse-v1.0.0`. Version 1
+`compose.yaml` and `Dockerfile` are unchanged since `warehouse-v1.0.0`. Version 2.0.0's files are
+listed in this README at the `warehouse-v2.0.0` tag. Version 1
 described lab commit `6ac60db`, which is agent commit `cb27139`, the code that produced evidence
 W01–W09; its README is at the `warehouse-v1.0.1` tag.
 
@@ -60,11 +60,11 @@ All additions are of the kinds a MINOR release may make; no existing response ch
 | Error message | `409 "Primary intake is isolated"`, code `conflict`, for `restore_primary` while `workstation-07` is isolated |
 | `/health.healthy` meaning | The active intake station must be able to submit: a connected `workstation-07`, or the backup after `activate_backup`. The key set is unchanged |
 
-`contract_version` on `/ready` becomes `"2.1.0"` with the release (C3e).
+`contract_version` on `/ready` is `"2.1.0"` from this release on.
 
 ## Versioning and compatibility
 
-- **Detection.** The coordinator's `/ready` reports `contract_version`, `"2.0.0"` in this release. A
+- **Detection.** The coordinator's `/ready` reports `contract_version`, `"2.1.0"` in this release. A
   consumer reads the MAJOR and refuses to act on any MAJOR it doesn't support. A version 1 lab
   reports no version: its `/ready` has exactly `ready`, `service` and `run_id`.
 - **Within version 2,** a MINOR release may add read routes, `/control` action/target pairs,
@@ -129,7 +129,7 @@ for a later release (agent plan task P4.6, stretch).
 | `ready` | Always `true` |
 | `service` | Always `orders` |
 | `run_id` | Coordinator run, or `null` until the first reset after coordinator boot |
-| `contract_version` | This contract's version, `"2.0.0"` |
+| `contract_version` | This contract's version, `"2.1.0"` |
 | `peers` | Exactly `workstation`, `gateway` and `external`, each with that peer's own run ID |
 
 The coordinator first calls `/ready` on the workstation, gateway and external services; if one
@@ -419,6 +419,30 @@ never returns them directly; their code can reach a client as the `cause` of `pe
 | `control-backup-response.json`, `step-helper-backup-isolated-response.json`, `health-backup-isolated.json`, `controls-backup-isolated.json`, `events-backup-isolated.json`, and `restore_primary_isolated` in `errors.json` | One run, 2026-11-13: an orders step, backup activation, isolation, a helper step with orders from the backup, and a refused `restore_primary` |
 
 ## Validation record
+
+**Version 2.1.0 (2026-11-13).** The lab was built from this release's files and run in Docker
+Desktop 29.7.2 (Compose v5.3.1) on Windows 11. A script drove the routes from inside the `orders`
+container, so the credential never left it, and the results were validated on the host with
+Python's `jsonschema` 4.26.0 (Draft 2020-12). All of the following validated against these schemas:
+
+- the 25 examples, 53 bodies in all, including the 29 error cases in `errors.json`. The 12 new
+  examples and the new error case are live 2.1.0 captures;
+- 62 live responses, 57 successes and 5 errors. They cover every read route including `/controls`;
+  `/control` with all ten actions, among them `restore_primary` refused while isolated and accepted
+  after reconnection; `/operator/step` with all four activities, with no control, with the
+  restriction, disable, backup and isolation all in effect, and with an armed fault fired by a
+  disable after `activate_backup` left it armed; fault arming; and wrong targets for each new pair
+  and an unknown activity;
+- every 2.1.0 event variant, observed live: a `reconcile` request (`inventory-reconciler`, approved),
+  a helper request denied by the flow restriction, a `control_denial` for `account disabled`, order
+  connections from `backup-station-01`, and `control_changed` for the new pairs. Across the examples,
+  21 combinations of type, source, outcome and process or reason occur.
+
+`verify.py` passed in all three modes. Besides the 2.0.0 drift checks, it now asserts the exact
+`/controls` key sets, and has a `PASS` group for the flow restriction with `reconcile`, the account
+disable, and the backup intake with isolation. The sweep script isn't committed.
+
+**Version 2.0.0 (2026-11-11).** The record below is the 2.0.0 release's and is kept unchanged.
 
 On 2026-11-11, the lab was built from this release's files and run in Docker Desktop 29.7.2
 (Compose v5.3.1) on Windows 11. A script drove every route from inside the `orders` container, so
