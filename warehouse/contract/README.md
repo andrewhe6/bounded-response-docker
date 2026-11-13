@@ -410,6 +410,12 @@ never returns them directly; their code can reach a client as the `cause` of `pe
 | `health-workstation-isolated.json`, `events-every-event-type.json` | Live captures from the version 1 lab, 2026-11-09; version 2 doesn't change their shape |
 | `ready.json`, `control-block-response.json`, `control-isolate-response.json`, `step-helper-denied-response.json`, `errors.json` | Live captures from the version 2 lab, 2026-11-11. `errors.json` holds 28 cases: the 24 of version 1, and four failures in a chain of service calls, with the gateway stopped or restarted |
 
+2.1.0 examples, live captures from the lab in Docker as each control landed:
+
+| Example | Source |
+| --- | --- |
+| `control-restrict-response.json`, `controls-flow-restricted.json`, `step-reconcile-response.json`, `events-flow-restricted.json` | One run, 2026-11-13: a helper step, a flow restriction, a denied helper step and a delivered reconcile step |
+
 ## Validation record
 
 On 2026-11-11, the lab was built from this release's files and run in Docker Desktop 29.7.2

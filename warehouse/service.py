@@ -16,8 +16,26 @@ from pathlib import Path
 
 DESTINATION = "archive.example.test"
 ASSET = "workstation-07"
+# One flow through the gateway: the helper process on the workstation to the archive.
+FLOW = ASSET + "/warehouse-helper>" + DESTINATION
+ACCOUNT = "svc-warehouse-helper"
+INTAKE = "order-intake"
+BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
 CONTRACT_VERSION = "2.0.0"
+# /control pairs: action -> (peer that applies it, exact target). The first four report the
+# peer's own state as before/after; the others report two /controls views (contract 2.1.0).
+CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
+            "unblock_one_destination": ("gateway", DESTINATION),
+            "isolate_workstation": ("workstation", ASSET),
+            "reconnect_workstation": ("workstation", ASSET),
+            "restrict_network_flow": ("gateway", FLOW),
+            "allow_network_flow": ("gateway", FLOW)}
+PEER_STATE_CONTROLS = ("block_one_destination", "unblock_one_destination",
+                       "isolate_workstation", "reconnect_workstation")
+# An armed fault fires on the first of these (never on activate_backup).
+FORWARD_CONTROLS = ("block_one_destination", "isolate_workstation", "restrict_network_flow")
+ACTIVITIES = ("orders", "helper", "bulk", "reconcile")
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
 URLS = {name: os.getenv(name.upper() + "_URL", "http://" + name + ":8000")
         for name in ("orders", "workstation", "gateway", "external")}
@@ -84,7 +102,7 @@ class Lab:
         self.events = deque(maxlen=256)
         self.sequence = self.dropped = self.processed = self.steps = self.received = 0
         self.connected = True
-        self.blocked = self.fault = self.armed = False
+        self.blocked = self.restricted = self.fault = self.armed = False
         if role == "orders":
             TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
             TOKEN_PATH.write_text(secrets.token_urlsafe(32), encoding="utf-8")
@@ -128,8 +146,31 @@ class Lab:
                     "telemetry": {"healthy": self.active, "retained_events": len(self.events),
                                   "dropped_events": self.dropped}}
 
+    def controls(self):
+        """Every control's state. A peer reports its own; the coordinator joins them."""
+        if self.role == "gateway":
+            return {"run_id": self.run_id,
+                    "destination": {"name": DESTINATION, "blocked": self.blocked},
+                    "flow": {"id": FLOW, "restricted": self.restricted}}
+        if self.role == "workstation":
+            return {"run_id": self.run_id,
+                    "account": {"id": ACCOUNT, "enabled": True},
+                    "workstation": {"id": ASSET, "connected": self.connected},
+                    "order_intake": {"active": ASSET}}
+        stale = "Run is stale or reset is incomplete"
+        require(self.active, stale, 409, "run_stale")
+        gateway = request(URLS["gateway"] + "/controls")
+        worker = request(URLS["workstation"] + "/controls")
+        # Answer only while both peers are on this run; never mix runs in one view.
+        require(gateway["run_id"] == self.run_id == worker["run_id"], stale, 409, "run_stale")
+        return {"run_id": self.run_id, "destination": gateway["destination"], "flow": gateway["flow"],
+                "account": worker["account"], "workstation": worker["workstation"],
+                "order_intake": worker["order_intake"]}
+
     def get(self, path, query, control=False):
         require(not control, "No read routes on control listener", 404)
+        if path == "/controls" and self.role == "orders":
+            return self.controls()
         if path == "/ready":
             result = {"ready": True, "service": self.role, "run_id": self.run_id}
             if self.role == "orders":
@@ -143,6 +184,8 @@ class Lab:
         if path == "/rules" and self.role == "orders":
             return request(URLS["gateway"] + "/rules")
         with self.lock:
+            if path == "/controls" and self.role in {"gateway", "workstation"}:
+                return self.controls()
             if path == "/rules" and self.role == "gateway":
                 return {"run_id": self.run_id, "destination": DESTINATION,
                         "blocked": self.blocked}
@@ -189,7 +232,7 @@ class Lab:
             self.current(body)
             if path == "/operator/step":
                 exact(body, ["run_id", "activity"])
-                require(body["activity"] in ("orders", "helper", "bulk"))
+                require(body["activity"] in ACTIVITIES)
                 require(self.steps < 12, "Run step budget exhausted", 409, "step_budget_exhausted")
                 self.steps += 1
                 with self.lock:
@@ -223,20 +266,21 @@ class Lab:
             if path == "/control":
                 exact(body, ["run_id", "action", "target"])
                 action, target = body["action"], body["target"]
-                actions = {"block_one_destination": ("gateway", DESTINATION),
-                           "unblock_one_destination": ("gateway", DESTINATION),
-                           "isolate_workstation": ("workstation", ASSET),
-                           "reconnect_workstation": ("workstation", ASSET)}
-                require(type(action) is str and action in actions, "Unsupported action",
+                require(type(action) is str and action in CONTROLS, "Unsupported action",
                         code="unsupported_action")
-                peer, expected = actions[action]
+                peer, expected = CONTROLS[action]
                 require(target == expected, "Target is outside control scope", code="target_out_of_scope")
-                before = request(URLS[peer] + ("/rules" if peer == "gateway" else "/health"))
-                after = request(URLS[peer] + "/internal/control", body, True)
+                if action in PEER_STATE_CONTROLS:
+                    before = request(URLS[peer] + ("/rules" if peer == "gateway" else "/health"))
+                    after = request(URLS[peer] + "/internal/control", body, True)
+                else:
+                    before = self.controls()
+                    request(URLS[peer] + "/internal/control", body, True)
+                    after = self.controls()
                 with self.lock:
                     start = self.sequence
                     self.emit(peer, "control_changed", {"action": action, "target": target})
-                    if self.armed and action in ("block_one_destination", "isolate_workstation"):
+                    if self.armed and action in FORWARD_CONTROLS:
                         self.armed = False
                         self.fault = True
                         self.emit("order-service", "health_condition", {"available": False})
@@ -255,7 +299,7 @@ class Lab:
                 require(body["previous_run_id"] == self.run_id, "Peer run changed", 409, "peer_run_changed")
                 require(type(body["run_id"]) is str and len(body["run_id"]) == 24)
                 self.run_id, self.active = body["run_id"], True
-                self.connected, self.blocked = True, False
+                self.connected, self.blocked, self.restricted = True, False, False
                 self.steps = self.received = 0
                 return {"run_id": self.run_id}
             self.current(body)
@@ -286,7 +330,7 @@ class Lab:
                     return self.health()
                 if path == "/internal/step":
                     exact(body, ["run_id", "activity"])
-                    require(body["activity"] in ("orders", "helper", "bulk"))
+                    require(body["activity"] in ACTIVITIES)
                     require(self.steps < 12, "Step budget exhausted", 409, "step_budget_exhausted")
                     self.steps += 1
                     if not self.connected:
@@ -301,31 +345,40 @@ class Lab:
                                   "process": "fulfillment-client", "connection": "completed"})
                     replies = []
                     if body["activity"] != "orders":
-                        self.emit(ASSET, "process_start", {"process": "warehouse-helper",
-                                  "approved_status": "unknown", "modeled": True})
+                        # reconcile is the approved process; helper and bulk run the unknown one.
+                        approved = body["activity"] == "reconcile"
+                        process = "inventory-reconciler" if approved else "warehouse-helper"
+                        self.emit(ASSET, "process_start", {"process": process,
+                                  "approved_status": "approved" if approved else "unknown", "modeled": True})
                         for _ in range(3 if body["activity"] == "bulk" else 1):
                             result = request(URLS["gateway"] + "/internal/request", {
-                                "run_id": self.run_id, "destination": DESTINATION}, True)
+                                "run_id": self.run_id, "destination": DESTINATION, "process": process}, True)
                             replies.append(result["outcome"])
                     return {"run_id": self.run_id, "orders_accepted": accepted, "requests": replies}
             if self.role == "gateway":
                 if path == "/internal/control":
                     exact(body, ["run_id", "action", "target"])
-                    require(body["target"] == DESTINATION and body["action"] in (
-                        "block_one_destination", "unblock_one_destination"))
+                    require(type(body["action"]) is str
+                            and CONTROLS.get(body["action"]) == ("gateway", body["target"]))
+                    if body["action"] in ("restrict_network_flow", "allow_network_flow"):
+                        self.restricted = body["action"] == "restrict_network_flow"
+                        return self.controls()
                     self.blocked = body["action"] == "block_one_destination"
                     return {"run_id": self.run_id, "destination": DESTINATION, "blocked": self.blocked}
                 if path == "/internal/request":
-                    exact(body, ["run_id", "destination"])
+                    exact(body, ["run_id", "destination", "process"])
                     require(body["destination"] == DESTINATION, "Unknown destination")
-                    outcome = "denied" if self.blocked else "observed"
-                    if not self.blocked:
+                    require(body["process"] in ("warehouse-helper", "inventory-reconciler"))
+                    # A block denies every process; a flow restriction denies only the helper.
+                    denied = self.blocked or (self.restricted and body["process"] == "warehouse-helper")
+                    outcome = "denied" if denied else "observed"
+                    if not denied:
                         try:
                             request(URLS["external"] + "/internal/receive", {"run_id": self.run_id}, True)
                         except Rejected:
                             outcome = "failed"
                     self.emit("gateway", "network_connection", {
-                        "destination": DESTINATION, "process": "warehouse-helper",
+                        "destination": DESTINATION, "process": body["process"],
                         "connection": "completed" if outcome == "observed" else outcome}, outcome)
                     return {"outcome": outcome}
             if self.role == "external" and path == "/internal/receive":

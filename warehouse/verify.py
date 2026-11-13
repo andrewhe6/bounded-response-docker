@@ -21,6 +21,11 @@ PEERS = {"workstation", "gateway", "external"}
 CONTROL_KEYS = {"run_id", "before", "after", "event_sequence"}
 STEP_KEYS = {"run_id", "orders_accepted", "requests", "event_sequence"}
 SEQUENCE_KEYS = {"after", "last"}
+# Contract 2.1.0: GET /controls.
+CONTROLS_KEYS = {"run_id", "destination", "flow", "account", "workstation", "order_intake"}
+CONTROLS_PARTS = {"destination": {"name", "blocked"}, "flow": {"id", "restricted"},
+                  "account": {"id", "enabled"}, "workstation": {"id", "connected"},
+                  "order_intake": {"active"}}
 
 
 def check(condition, message):
@@ -184,6 +189,8 @@ def verify(exchange=http_exchange):
     check(client.read("/health")["healthy"] and client.step()["orders_accepted"] == 2, "Fault clear failed")
     print("PASS: separate post-response fault visible; reversal preserves fault; explicit clear restores orders")
 
+    verify_flow_and_controls(client, rejected)
+
     client.reset()
     for _ in range(12):
         client.step("bulk")
@@ -192,6 +199,92 @@ def verify(exchange=http_exchange):
     rejected(lambda: client.step(), 409, "step_budget_exhausted")
     client.reset()
     print("PASS: bounded reads and step budget; final state reset")
+
+
+def produced(client, run, result):
+    """The events a step or control produced, read back by its event_sequence."""
+    sequence = result["event_sequence"]
+    events = client.read(f"/events?limit=100&after={sequence['after']}&run_id={run}")["events"]
+    return [e for e in events if int(e["event_id"][4:]) <= sequence["last"]]
+
+
+def check_controls(client, run, **expected):
+    """Exact /controls key sets (contract 2.1.0) and the expected state."""
+    view = client.read("/controls")
+    check(set(view) == CONTROLS_KEYS and all(set(view[part]) == keys for part, keys in CONTROLS_PARTS.items()),
+          f"/controls keys {sorted(view)}")
+    state = {"blocked": view["destination"]["blocked"], "restricted": view["flow"]["restricted"],
+             "enabled": view["account"]["enabled"], "connected": view["workstation"]["connected"],
+             "intake": view["order_intake"]["active"]}
+    wanted = {"blocked": False, "restricted": False, "enabled": True, "connected": True,
+              "intake": "workstation-07", **expected}
+    check(view["run_id"] == run and state == wanted, f"/controls state {state}, expected {wanted}")
+    return view
+
+
+def verify_flow_and_controls(client, rejected):
+    from service import DESTINATION, FLOW, URLS, request
+
+    run = client.reset()["run_id"]
+    before = check_controls(client, run)
+    check((before["destination"]["name"], before["flow"]["id"], before["account"]["id"],
+           before["workstation"]["id"]) == (DESTINATION, FLOW, "svc-warehouse-helper", "workstation-07"),
+          "/controls identifiers")
+    check(client.step("helper")["requests"] == ["observed"], "Helper path closed before any control")
+
+    control = client.control("restrict_network_flow")
+    check(set(control) == CONTROL_KEYS and control["before"] == before, "Restrict response before-state")
+    after = check_controls(client, run, restricted=True)
+    check(control["after"] == after, "Restrict response after-state")
+    changed = produced(client, run, control)
+    check(len(changed) == 1 and changed[0]["source_asset"] == "gateway"
+          and changed[0]["detail"] == {"action": "restrict_network_flow", "target": FLOW}, "Restrict control event")
+    check(not client.read("/rules")["blocked"], "Flow restriction changed the destination rule")
+
+    orders = client.read("/health")["order_service"]["processed_orders"]
+    denied = client.step("helper")
+    events = produced(client, run, denied)
+    check(denied["requests"] == ["denied"] and denied["orders_accepted"] == 2, "Restricted helper request")
+    check(any(e["source_asset"] == "gateway" and e["outcome"] == "denied"
+              and e["detail"]["process"] == "warehouse-helper" for e in events), "Helper denial not logged")
+    check(not any(e["event_type"] == "destination_received" for e in events), "Restriction bypassed")
+
+    reconciled = client.step("reconcile")
+    events = produced(client, run, reconciled)
+    check(reconciled["requests"] == ["observed"] and reconciled["orders_accepted"] == 2,
+          "Restriction stopped the approved process")
+    check(any(e["event_type"] == "process_start" and e["detail"] == {
+        "process": "inventory-reconciler", "approved_status": "approved", "modeled": True} for e in events),
+        "Reconciler process evidence")
+    check(any(e["source_asset"] == "gateway" and e["outcome"] == "observed"
+              and e["detail"]["process"] == "inventory-reconciler" for e in events), "Reconciler request not named")
+    check(sum(e["event_type"] == "destination_received" for e in events) == 1, "Reconciler receipt")
+    health = client.read("/health")
+    check(health["healthy"] and health["order_service"]["processed_orders"] == orders + 4,
+          "Flow restriction damaged mission")
+
+    client.control("block_one_destination")
+    check_controls(client, run, restricted=True, blocked=True)
+    check(client.step("reconcile")["requests"] == ["denied"], "Destination block spared a process")
+    client.control("unblock_one_destination")
+    client.control("allow_network_flow")
+    check_controls(client, run)
+    check(client.step("helper")["requests"] == ["observed"], "Allow did not restore the flow")
+    rejected(lambda: client.mutate("/control", {"run_id": run, "action": "restrict_network_flow",
+                                              "target": DESTINATION}), 400, "target_out_of_scope")
+
+    # A peer on another run: the coordinator refuses to join mixed state into one view.
+    other = "0" * 24
+    request(URLS["gateway"] + "/internal/reset", {"run_id": other, "previous_run_id": run}, True)
+    rejected(lambda: client.read("/controls"), 409, "run_stale")
+    check(client.read("/ready")["peers"]["gateway"] == other, "Peer run not visible")
+    run = client.reset()["run_id"]
+    check_controls(client, run)
+    evidence = json.dumps([client.read("/controls"), client.read("/events?limit=100")])
+    check(not any(word in evidence for word in ("armed", "fault", "scenario", "verdict")),
+          "/controls leaked operator state")
+    print("PASS: flow restriction denies warehouse-helper and forwards inventory-reconciler; a block denies both; "
+          "/controls reports every control with contract 2.1 keys and refuses mixed runs")
 
 
 @contextlib.contextmanager

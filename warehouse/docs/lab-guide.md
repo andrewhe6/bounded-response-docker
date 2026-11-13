@@ -139,6 +139,31 @@ denial, and add two processed orders while mission health remains healthy. No
 new receiver receipt should appear. After unblocking, a fresh helper step must
 report `observed` and produce a new receiver receipt.
 
+## Flow restriction, reconciliation and control state
+
+Contract 2.1.0 adds a narrower control than the destination block. A flow
+restriction denies only `warehouse-helper`'s archive requests; the approved
+`inventory-reconciler` process, which the `reconcile` step runs, still reaches
+the archive. `controls` shows every control's state in one read.
+
+```powershell
+docker compose exec -T orders python demo.py scenario suspicious
+docker compose exec -T orders python demo.py controls
+docker compose exec -T orders python demo.py control restrict_network_flow
+docker compose exec -T orders python demo.py step helper
+docker compose exec -T orders python demo.py step reconcile
+docker compose exec -T orders python demo.py controls
+docker compose exec -T orders python demo.py control allow_network_flow
+docker compose exec -T orders python demo.py step helper
+```
+
+After the restriction, `step helper` must report `requests: ["denied"]` with no
+new receipt, and `step reconcile` must report `requests: ["observed"]` with one
+receipt and an approved `inventory-reconciler` process start. Both steps still
+add two processed orders. A destination block denies both processes.
+`/controls` answers only while the gateway and the workstation are on the
+coordinator's run, and never shows fault or scenario state.
+
 ## Separate verification fault and isolation
 
 The failure scenario arms a trusted test hook; it does not apply a response.
@@ -223,6 +248,7 @@ Read evidence on port 8765:
 | `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard |
 | `GET /health` | Neutral run ID, aggregate mission health, order availability/count, workstation connectivity/steps, telemetry retention/drop counts |
 | `GET /rules` | Neutral run ID, exact destination, blocked boolean |
+| `GET /controls` | Every control's state: destination, flow, account, workstation and order intake; 409 unless the gateway and workstation are on the coordinator's run |
 
 Events retain at most 256 entries. Reads return the **most recent tail**, not an
 unbounded history or chronological paging API. `truncated`, `dropped_events`,
@@ -268,7 +294,7 @@ JSON objects with exactly the documented fields, and a matching current run ID:
 | --- | --- |
 | `POST /control` | `run_id`, `action`, `target`; actions/targets listed below |
 | `POST /operator/reset` | `run_id` (null only before the first reset after coordinator boot) |
-| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, or `bulk` |
+| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, `bulk`, or `reconcile` |
 | `POST /operator/authorize` | `run_id`; records the predefined scoped change record once |
 | `POST /operator/fault` | `run_id`, `operation`: `arm_after_action` or `clear` |
 
@@ -280,6 +306,8 @@ Only these exact response-control pairs are accepted:
 | `unblock_one_destination` | `archive.example.test` |
 | `isolate_workstation` | `workstation-07` |
 | `reconnect_workstation` | `workstation-07` |
+| `restrict_network_flow` | `workstation-07/warehouse-helper>archive.example.test` |
+| `allow_network_flow` | `workstation-07/warehouse-helper>archive.example.test` |
 
 For example, `/control` accepts
 `{"run_id":"<current id>","action":"block_one_destination","target":"archive.example.test"}`.

@@ -4,7 +4,7 @@ import json
 import os
 import time
 
-from service import ASSET, DESTINATION, Rejected, request
+from service import ACTIVITIES, CONTROLS, Rejected, request
 
 
 class Client:
@@ -28,9 +28,9 @@ class Client:
         return self.mutate("/operator/step", {"run_id": run_id or self.run_id(), "activity": activity})
 
     def control(self, action, run_id=None):
-        target = DESTINATION if action in ("block_one_destination", "unblock_one_destination") else ASSET
+        # Each action has exactly one target; the operator never types one.
         return self.mutate("/control", {"run_id": run_id or self.run_id(),
-                                       "action": action, "target": target})
+                                       "action": action, "target": CONTROLS[action][1]})
 
     def fault(self, operation):
         return self.mutate("/operator/fault", {"run_id": self.run_id(), "operation": operation})
@@ -64,18 +64,17 @@ class Client:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("ready", "reset", "health", "rules"):
+    for name in ("ready", "reset", "health", "rules", "controls"):
         commands.add_parser(name)
     events = commands.add_parser("events")
     events.add_argument("--limit", type=int, default=50)
     step = commands.add_parser("step")
-    step.add_argument("activity", choices=("orders", "helper", "bulk"))
+    step.add_argument("activity", choices=ACTIVITIES)
     scenario = commands.add_parser("scenario")
     scenario.add_argument("name", choices=("normal", "suspicious", "benign_bulk", "verification_failure"))
     scenario.add_argument("--interval", type=float, default=0.2)
     control = commands.add_parser("control")
-    control.add_argument("action", choices=("block_one_destination", "unblock_one_destination",
-                                           "isolate_workstation", "reconnect_workstation"))
+    control.add_argument("action", choices=tuple(CONTROLS))
     fault = commands.add_parser("fault")
     fault.add_argument("operation", choices=("arm_after_action", "clear"))
     args = parser.parse_args()
@@ -92,7 +91,7 @@ def main():
         result = client.fault(args.operation)
     elif args.command == "events":
         result = client.read(f"/events?limit={args.limit}")
-    elif args.command in ("health", "rules"):
+    elif args.command in ("health", "rules", "controls"):
         result = client.read("/" + args.command)
     else:
         result = getattr(client, args.command)()
