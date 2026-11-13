@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:warehouse:v2:controls",
+  "title": "GET /controls, 200 response (added in 2.1.0)",
+  "description": "The state of every control the lab offers, read from the gateway and the workstation. The coordinator answers only while both are on its run; otherwise it returns 409 run_stale. It never reports fault or operator state. order_intake.active names the station whose order submissions the order service accepts: workstation-07, or backup-station-01 after activate_backup.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "destination", "flow", "account", "workstation", "order_intake"],
+  "properties": {
+    "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "blocked"],
+      "properties": {
+        "name": {"const": "archive.example.test"},
+        "blocked": {"type": "boolean"}
+      }
+    },
+    "flow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "restricted"],
+      "properties": {
+        "id": {"const": "workstation-07/warehouse-helper>archive.example.test"},
+        "restricted": {"type": "boolean"}
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "enabled"],
+      "properties": {
+        "id": {"const": "svc-warehouse-helper"},
+        "enabled": {"type": "boolean"}
+      }
+    },
+    "workstation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "connected"],
+      "properties": {
+        "id": {"const": "workstation-07"},
+        "connected": {"type": "boolean"}
+      }
+    },
+    "order_intake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["active"],
+      "properties": {
+        "active": {"enum": ["workstation-07", "backup-station-01"]}
+      }
+    }
+  }
+}

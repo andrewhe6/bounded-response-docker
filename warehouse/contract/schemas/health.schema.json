@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:bounded-response-docker:warehouse:v2:health",
   "title": "GET /health, 200 response",
-  "description": "Aggregate mission health. healthy is true only when the run is active, no order fault is active, and the workstation is healthy on the same run. When the coordinator cannot reach the workstation, workstation takes the three-field unreachable form.",
+  "description": "Aggregate mission health. healthy is true only when the run is active, no order fault is active, the workstation service is on the same run, and the active order-intake station can submit: workstation-07 while it is connected, or backup-station-01 after activate_backup (2.1.0; before 2.1.0 the intake was always workstation-07, so healthy needed a connected workstation). workstation describes workstation-07 itself. When the coordinator cannot reach the workstation, workstation takes the three-field unreachable form and healthy is false.",
   "type": "object",
   "additionalProperties": false,
   "required": ["run_id", "healthy", "order_service", "workstation", "telemetry"],

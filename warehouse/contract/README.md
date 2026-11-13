@@ -1,12 +1,18 @@
 # Warehouse lab API, version 2
 
-**Status: version 2.0.0, 2026-11-11, released as `warehouse-v2.0.0`.** Version 2 adopts lab gaps
-G1, G2 and G4 (decision D7 in the agent repository's plan). Lab pull request #4 had already put
-their code on `main` without a contract change; this version gives it one. It replaces version 1,
-which `warehouse-v1.0.0` and `warehouse-v1.0.1` implement.
+**Status: version 2.1.0, specified 2026-11-12.** Version 2.1.0 adds the controls for the course
+description's remaining response alternatives (decision D6 in the agent repository's plan): a flow
+restriction, an account disable and a backup order-intake station, each with its reversal, a
+`GET /controls` read route and a `reconcile` step activity. The agent plan's task C3a specifies it
+here before any code; C3b–C3d implement it, and C3e releases it as `warehouse-v2.1.0`. Every 2.1.0
+addition is marked "(2.1.0)" below. Until C3e, the hash table and the validation record below
+describe `warehouse-v2.0.0`.
 
-This describes the lab exactly as it behaves at `warehouse-v2.0.0`, the files in this repository's
-`warehouse/` folder:
+Version 2.0.0 (2026-11-11, `warehouse-v2.0.0`) adopted lab gaps G1, G2 and G4 (decision D7). Lab
+pull request #4 had already put their code on `main` without a contract change; that version gave
+it one. Version 2 replaces version 1, which `warehouse-v1.0.0` and `warehouse-v1.0.1` implement.
+
+The table lists the files in this repository's `warehouse/` folder at `warehouse-v2.0.0`:
 
 | File in `warehouse/` | Git blob | SHA-256 (LF) |
 | --- | --- | --- |
@@ -40,6 +46,21 @@ Requests, routes, statuses, error messages, events, `/health`, `/rules` and `/ev
 Every version 1 schema forbids unlisted keys, and a consumer that checks exact key sets rejects the
 new responses, so the change is breaking and takes MAJOR 2. Schema IDs are
 `urn:bounded-response-docker:warehouse:v2:*`.
+
+## What 2.1.0 adds
+
+All additions are of the kinds a MINOR release may make; no existing response changes its key set.
+
+| Addition | Detail |
+| --- | --- |
+| Read route `GET /controls` | The state of every control: destination, flow, account, workstation and order intake ([controls.schema.json](schemas/controls.schema.json)) |
+| Six `/control` pairs | `restrict_network_flow` and `allow_network_flow` (gateway), `disable_account` and `enable_account`, `activate_backup` and `restore_primary` (workstation service) |
+| Step activity `reconcile` | Two orders, then the approved `inventory-reconciler` process sends one archive request |
+| Event variants | An archive request names its process (`warehouse-helper` or `inventory-reconciler`); `process_start` for `inventory-reconciler`, approved; `control_denial` with reason `account disabled`; an order connection from `backup-station-01`; `control_changed` for the six pairs |
+| Error message | `409 "Primary intake is isolated"`, code `conflict`, for `restore_primary` while `workstation-07` is isolated |
+| `/health.healthy` meaning | The active intake station must be able to submit: a connected `workstation-07`, or the backup after `activate_backup`. The key set is unchanged |
+
+`contract_version` on `/ready` becomes `"2.1.0"` with the release (C3e).
 
 ## Versioning and compatibility
 
@@ -93,7 +114,7 @@ for a later release (agent plan task P4.6, stretch).
   `peer_rejected` carries that service's own code in `cause`. For example, a probe whose helper
   request reaches a restarted gateway gets `409` with `{"error": "Peer rejected request", "code":
   "peer_rejected", "peer": "gateway", "cause": "run_stale"}`.
-- State reads (`/health`, `/rules`) carry no server timestamp.
+- State reads (`/health`, `/rules`, `/controls`) carry no server timestamp.
 - State is in memory. After any container restart, the operator must reset before the lab is
   consistent again.
 
@@ -123,10 +144,10 @@ lab is consistent only when `run_id` is not `null` and every peer's run ID equal
 | Field | Meaning |
 | --- | --- |
 | `run_id` | Coordinator run, or `null` before the first reset |
-| `healthy` | `true` only when the run is active, no order fault is active, and the workstation is healthy on the same run |
+| `healthy` | `true` only when the run is active, no order fault is active, the workstation service is on the same run, and the active order-intake station can submit: `workstation-07` while connected, or `backup-station-01` after `activate_backup` (2.1.0). In 2.0.0 the intake was always `workstation-07`, so this meant a healthy workstation |
 | `order_service.available` | `true` when the run is active and no order fault is active |
 | `order_service.processed_orders` | Accepted orders this run, 0–24 |
-| `workstation` | The workstation's own state: `run_id`, `source_asset` (`workstation-07`), `healthy`, `connected`, `completed_steps` (0–12). If the coordinator can't reach it, exactly `{"healthy": false, "connected": false, "run_id": null}` |
+| `workstation` | The workstation's own state: `run_id`, `source_asset` (`workstation-07`), `healthy` (run active and connected), `connected`, `completed_steps` (0–12). If the coordinator can't reach it, exactly `{"healthy": false, "connected": false, "run_id": null}`, and the top-level `healthy` is `false` |
 | `telemetry.healthy` | Whether the run is active |
 | `telemetry.retained_events` | Events currently retained, 0–256 |
 | `telemetry.dropped_events` | Events evicted by retention this run |
@@ -138,6 +159,33 @@ lab is consistent only when `run_id` is not `null` and every peer's run ID equal
 `run_id` is the **gateway's** run: it is `null` after a gateway restart, even while the coordinator
 still has a run (RC-08 in the agent repo's
 [response verification contract](https://github.com/andrewhe6/bounded-response-agent/blob/2e5776fd6371f8c655f93b905e9becc4f111f241/tests/warehouse_evaluation/response_verification_contract.md)).
+
+### `GET /controls` (2.1.0)
+
+`200` body ([controls.schema.json](schemas/controls.schema.json)), exactly:
+
+```json
+{"run_id": "<24 hex>",
+ "destination": {"name": "archive.example.test", "blocked": false},
+ "flow": {"id": "workstation-07/warehouse-helper>archive.example.test", "restricted": false},
+ "account": {"id": "svc-warehouse-helper", "enabled": true},
+ "workstation": {"id": "workstation-07", "connected": true},
+ "order_intake": {"active": "workstation-07"}}
+```
+
+| Field | Meaning | Changed by |
+| --- | --- | --- |
+| `destination.blocked` | The gateway denies every archive request | `block_one_destination`, `unblock_one_destination` |
+| `flow.restricted` | The gateway denies archive requests from `warehouse-helper` on `workstation-07`, and still forwards `inventory-reconciler` | `restrict_network_flow`, `allow_network_flow` |
+| `account.enabled` | `warehouse-helper` runs as `svc-warehouse-helper`; while disabled, helper and bulk activity is refused | `disable_account`, `enable_account` |
+| `workstation.connected` | `workstation-07` takes part in steps | `isolate_workstation`, `reconnect_workstation` |
+| `order_intake.active` | The station whose orders a step submits: `workstation-07` or `backup-station-01` | `activate_backup`, `restore_primary` |
+
+The coordinator reads the gateway and the workstation service and answers only while both are on
+its run: before the first reset, or after a peer restart, it returns `409 "Run is stale or reset is
+incomplete"` (`run_stale`). A peer that can't be reached gives `503 "Peer unavailable"`. The route
+never reports fault, scenario or operator state. A reset sets every field back to the values shown
+above.
 
 ### `GET /events`
 
@@ -186,14 +234,14 @@ Each event has these fields; the schema enumerates the exact variants.
 | `event_type` | `source_asset` | `outcome` | `detail` |
 | --- | --- | --- | --- |
 | `order_update` | `order-service` | `observed`, or `failed` while an order fault is active | `order_id` (≤ 48 chars), `accepted` |
-| `network_connection` | `workstation-07` | `observed` | `destination: order-service`, `process: fulfillment-client`, `connection: completed` |
-| `network_connection` | `gateway` | `observed`, `denied`, `failed` | `destination: archive.example.test`, `process: warehouse-helper`, `connection`: `completed` when observed, otherwise equal to the outcome |
-| `process_start` | `workstation-07` | `observed` | `process: warehouse-helper`, `approved_status: unknown`, `modeled: true` |
+| `network_connection` | `workstation-07`, or `backup-station-01` while the backup is active (2.1.0) | `observed` | `destination: order-service`, `process: fulfillment-client`, `connection: completed` |
+| `network_connection` | `gateway` | `observed`, `denied`, `failed` | `destination: archive.example.test`, `process`: `warehouse-helper`, or `inventory-reconciler` (2.1.0); `connection`: `completed` when observed, otherwise equal to the outcome |
+| `process_start` | `workstation-07` | `observed` | `process: warehouse-helper` with `approved_status: unknown`, or `process: inventory-reconciler` with `approved_status: approved` (2.1.0); `modeled: true` |
 | `destination_received` | `external` | `observed` | `request_number`, counting receipts this run |
-| `control_denial` | `workstation-07` | `denied` | `reason: workstation isolated` |
+| `control_denial` | `workstation-07` | `denied` | `reason`: `workstation isolated`, or `account disabled` (2.1.0) |
 | `change_record` | `change-register` | `observed` | The fixed record `CHG-WH-001`: `status`, `scope`, `process`, `destination`, `max_requests: 9`, `purpose`, `run_id` |
 | `health_condition` | `order-service` | `observed` | `available` |
-| `control_changed` | `gateway` or `workstation` | `observed` | `action`, `target`: one of the four control pairs below |
+| `control_changed` | `gateway` or `workstation` | `observed` | `action`, `target`: one of the control pairs below |
 
 Process events are modeled application evidence, not kernel telemetry. Scenario names, armed-fault
 state and expected answers never appear in read routes.
@@ -207,42 +255,66 @@ Request: `{"run_id", "action", "target"}` with exactly one of these pairs
 
 | `action` | `target` | Applied by |
 | --- | --- | --- |
-| `block_one_destination` | `archive.example.test` | gateway |
-| `unblock_one_destination` | `archive.example.test` | gateway |
-| `isolate_workstation` | `workstation-07` | workstation |
-| `reconnect_workstation` | `workstation-07` | workstation |
+| `action` | `target` | Applied by | `before` and `after` |
+| --- | --- | --- | --- |
+| `block_one_destination` | `archive.example.test` | gateway | Gateway rules |
+| `unblock_one_destination` | `archive.example.test` | gateway | Gateway rules |
+| `isolate_workstation` | `workstation-07` | workstation | Workstation states |
+| `reconnect_workstation` | `workstation-07` | workstation | Workstation states |
+| `restrict_network_flow` (2.1.0) | `workstation-07/warehouse-helper>archive.example.test` | gateway | `/controls` views |
+| `allow_network_flow` (2.1.0) | `workstation-07/warehouse-helper>archive.example.test` | gateway | `/controls` views |
+| `disable_account` (2.1.0) | `svc-warehouse-helper` | workstation | `/controls` views |
+| `enable_account` (2.1.0) | `svc-warehouse-helper` | workstation | `/controls` views |
+| `activate_backup` (2.1.0) | `order-intake` | workstation | `/controls` views |
+| `restore_primary` (2.1.0) | `order-intake` | workstation | `/controls` views |
 
-An unknown action gives `400 "Unsupported action"`, and a mismatched target gives `400 "Target is outside
-control scope"`.
+`activate_backup` moves order intake to `backup-station-01` and `restore_primary` moves it back to
+`workstation-07`. `restore_primary` is refused while `workstation-07` is isolated, with `409
+"Primary intake is isolated"` (`conflict`), and changes nothing. An unknown action gives `400
+"Unsupported action"`, and a mismatched target gives `400 "Target is outside control scope"`.
 
-On success the coordinator reads the peer's state (`/rules` or the workstation's health), applies the
-control, and emits one `control_changed` event. It then returns `200` with `{"run_id", "before",
-"after", "event_sequence"}` (`#/$defs/response`). `before` and `after` hold two gateway rules or two
-workstation states. `event_sequence` is `{"after": n, "last": m}`: the control produced exactly the
-events with a sequence greater than `n` and at most `m` (G2, closed). The control sets the requested
-state idempotently, but **every accepted request emits `control_changed`**, even one that changes
-nothing (G3).
+On success the coordinator reads the current state, applies the control, and emits one
+`control_changed` event. It then returns `200` with `{"run_id", "before", "after",
+"event_sequence"}` (`#/$defs/response`). `before` and `after` hold two gateway rules, two
+workstation states or, for the 2.1.0 pairs, two `/controls` views. `event_sequence` is `{"after":
+n, "last": m}`: the control produced exactly the events with a sequence greater than `n` and at
+most `m` (G2, closed). The control sets the requested state idempotently, but **every accepted
+request emits `control_changed`**, even one that changes nothing (G3).
 
-If the operator armed a fault, the first block or isolation afterwards makes the order service
+If the operator armed a fault, the first forward control afterwards makes the order service
 unavailable and emits `health_condition` with `available: false`, inside the control's
-`event_sequence`. The `200` is not a verified outcome: it shows rule or connection state, not
-mission health. There is no operation ID; a consumer reconciles a lost response from the
-`control_changed` event and a state read-back.
+`event_sequence`. A forward control is a block or an isolation and, since 2.1.0, a flow
+restriction or an account disable; `activate_backup` never fires it. The `200` is not a verified
+outcome: it shows control state, not mission health. There is no operation ID; a consumer
+reconciles a lost response from the `control_changed` event and a state read-back.
 
 ### `POST /operator/step`
 
-Request `{"run_id", "activity"}`, where `activity` is `orders`, `helper` or `bulk`
-([operator.schema.json](schemas/operator.schema.json), `#/$defs/step_request`). The workstation
-attempts two orders. `helper` adds one archive request and `bulk` adds three, each with a
-`process_start`. The response is `{"run_id", "orders_accepted": 0–2, "requests": [outcome, ...],
+Request `{"run_id", "activity"}`, where `activity` is `orders`, `helper`, `bulk` or `reconcile`
+(2.1.0) ([operator.schema.json](schemas/operator.schema.json), `#/$defs/step_request`). Every step
+first attempts two orders from the active intake station. Then `helper` starts `warehouse-helper`
+(`process_start`, approval unknown), which sends one archive request; `bulk` does the same with
+three requests; and `reconcile` starts `inventory-reconciler` (`process_start`, approved), which
+sends one. The response is `{"run_id", "orders_accepted": 0–2, "requests": [outcome, ...],
 "event_sequence": {"after": n, "last": m}}` (`#/$defs/step_response`). The step produced exactly the
 events with a sequence greater than `n` and at most `m` (G2, closed). The lab handles control and
 operator requests one at a time, so no other request's events fall in that range. Events in the
 range can already have left the 256-event retention window; compare with `dropped_events`.
 
-An isolated workstation emits `control_denial` and returns `orders_accepted: 0, requests: []`. The
-run allows 12 steps (`409 "Run step budget exhausted"`), and the order service accepts at most 24
-orders per run. A step that fails part-way, for example on a peer failure, returns an error and no
+How the controls shape a step:
+
+| State | The two orders | `helper`, `bulk` | `reconcile` |
+| --- | --- | --- | --- |
+| No control in effect | From `workstation-07` | As above | As above |
+| `workstation-07` isolated, intake on `workstation-07` | Not sent: one `control_denial` (`workstation isolated`), and the step ends with `orders_accepted: 0, requests: []` | — | — |
+| `workstation-07` isolated, intake on the backup (2.1.0) | From `backup-station-01` | One `control_denial` (`workstation isolated`), no request | Same |
+| Intake on the backup, workstation connected (2.1.0) | From `backup-station-01` | As above | As above |
+| `svc-warehouse-helper` disabled (2.1.0) | Unaffected | No `process_start` and no request: one `control_denial` (`account disabled`), `requests: []` | Unaffected |
+| Flow restricted (2.1.0) | Unaffected | Each request `denied` at the gateway, no receipt | Forwarded and received |
+| Destination blocked | Unaffected | Each request `denied` at the gateway, no receipt | Same |
+
+The run allows 12 steps (`409 "Run step budget exhausted"`), and the order service accepts at most
+24 orders per run. A step that fails part-way, for example on a peer failure, returns an error and no
 `event_sequence`, but the events it emitted before the failure remain.
 
 ### `POST /operator/reset`, `/operator/authorize`, `/operator/fault`
@@ -250,8 +322,9 @@ orders per run. A step that fails part-way, for example on a peer failure, retur
 These are trusted-operator routes ([operator.schema.json](schemas/operator.schema.json)):
 
 - **Reset** `{"run_id"}`: the current run, or `null` only for the first reset after boot (else
-  `409 "Run changed"`). It starts a new run and clears events, counts, rules, isolation and faults.
-  It returns `{"run_id": <new>}`.
+  `409 "Run changed"`). It starts a new run and clears events, counts, rules, isolation and faults,
+  and since 2.1.0 the flow restriction, the account disable and the backup intake. It returns
+  `{"run_id": <new>}`.
 - **Authorize** `{"run_id"}` emits the fixed change record once per run (`409 "Authorization already
   recorded"`). It returns `{"recorded": true, "run_id"}`.
 - **Fault** `{"run_id", "operation"}` with `arm_after_action` or `clear`. It returns `{"run_id",
@@ -262,13 +335,14 @@ These are trusted-operator routes ([operator.schema.json](schemas/operator.schem
 
 | Caller | Routes |
 | --- | --- |
-| Monitor and Decision, through read-only tools | `GET /events?limit=100&after=0`, `/health`, `/rules` |
+| Monitor and Decision, through read-only tools | `GET /events?limit=100&after=0`, `/health`, `/rules`, and `/controls` (2.1.0) |
 | Executor or adapter, reads | Those reads with the `run_id` guard on `/events`, plus `/ready` |
-| Executor or adapter, writes, only under a grant | `POST /control` with `block_one_destination` or `unblock_one_destination` → `archive.example.test`; `POST /operator/step` with `helper` or `orders` as a verification probe (agent repo [action catalog](https://github.com/andrewhe6/bounded-response-agent/blob/2e5776fd6371f8c655f93b905e9becc4f111f241/docs/action-catalog.md)) |
+| Executor or adapter, writes, only under a grant | `POST /control` with exactly one of the ten pairs in the table above, each with its exact target: since 2.1.0 that includes `isolate_workstation` and `reconnect_workstation`. `POST /operator/step` with `helper`, `orders` or `reconcile` (2.1.0) as a verification probe. The agent's reviewed policy and action registry narrow these further; see the agent repo's action catalog |
 
-Everything else is refused before sending: reset, authorize, fault, `bulk`, isolation, reconnection
-and `/internal/*`. This is the agent's response verification contract rule C10, narrowed by the
-agent's reviewed policy `POL-WH-RESPONSE`. Version 2 changes none of these routes.
+Everything else is refused before sending: reset, authorize, fault, `bulk` and `/internal/*`. This
+is the agent's response verification contract rule C10. Version 2.1.0 adds `/controls`, the six new
+pairs, isolation and reconnection, and the `reconcile` probe to the list; reset, authorize, fault
+and `bulk` stay refused.
 
 ## Error catalog
 
@@ -293,6 +367,7 @@ Every error body has `error` and `code`. The codes are `invalid_request`, `malfo
 | 409 | `Run changed` | `run_changed` | `/events` guard or reset with the wrong run | Same |
 | 409 | `Run step budget exhausted` | `step_budget_exhausted` | 12 steps used | No probe possible; deny or report |
 | 409 | `Authorization already recorded` | `conflict` | Second authorize in a run | Operator error |
+| 409 | `Primary intake is isolated` (2.1.0) | `conflict` | `restore_primary` while `workstation-07` is isolated | Reconnect first; nothing changed |
 | The peer's | `Peer rejected request` | `peer_rejected`, with `peer` and, when the peer sent one, `cause` | A peer refused an internal call, often because it lost its run (`cause` `run_stale`) | Re-read state before deciding (no blind retry) |
 | 503 | `Peer unavailable` | `peer_unavailable`, with `peer` | A peer is down | Same |
 | 503 | `Service unavailable` | `unavailable` | The service could not read its credential or another local resource | Same |
@@ -322,6 +397,7 @@ never returns them directly; their code can reach a client as the `cause` of `pe
 | [ready.schema.json](schemas/ready.schema.json) | `GET /ready` 200 |
 | [health.schema.json](schemas/health.schema.json) | `GET /health` 200 |
 | [rules.schema.json](schemas/rules.schema.json) | `GET /rules` 200 |
+| [controls.schema.json](schemas/controls.schema.json) | `GET /controls` 200 (2.1.0) |
 | [events.schema.json](schemas/events.schema.json) | `GET /events` 200, including every event variant |
 | [control.schema.json](schemas/control.schema.json) | `POST /control`: `#/$defs/request` and `#/$defs/response` |
 | [operator.schema.json](schemas/operator.schema.json) | `/operator/*` requests and responses |
