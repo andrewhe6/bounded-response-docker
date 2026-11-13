@@ -34,7 +34,10 @@ alternatives. `/ready` reports `"contract_version": "2.1.0"`.
   A reset clears the three new controls.
 - `demo.py` gains `controls`, `step reconcile`, the new control actions, and
   `attack exfil|burst|covered-burst|tamper`: operator aliases for activities
-  the lab already models, for the agent's automatic watch to detect.
+  the lab already models, for the agent's automatic watch to detect. An attack
+  starts a new run itself when the lab has none or the run lacks room for the
+  agent. Failed `demo.py` commands print a JSON error with a hint instead of a
+  traceback.
   `verify.py` gains a `PASS` group for each new control and for `/controls`.
 - `contract/` gains `controls.schema.json`, updated schemas, 12 new examples
   and one error case, all live captures, and a new validation record.

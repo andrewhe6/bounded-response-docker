@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import sys
 import time
 
 from service import ACTIVITIES, CONTROLS, Rejected, request
@@ -13,6 +14,20 @@ ATTACKS = {
     "burst": "the same helper uploads three times in one step (one bulk step)",
     "covered-burst": "a bulk upload under a recorded, approved change: a benign lookalike",
     "tamper": "archive.example.test is blocked from the lab CLI, outside the agent (one control)",
+}
+# An attack keeps room in its run for the agent: the Executor's verification probes and one
+# reversal probe need up to 3 steps and about 30 events, and a complete review needs the whole run
+# within the 100-event tail.
+STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = 12, 3, 100, 12, 30
+# What to do about each error code the CLI can meet.
+HINTS = {
+    "run_stale": "No active run (the lab restarted, or a reset is incomplete). Run: demo.py reset",
+    "run_changed": "The run changed while this command ran. Run it again.",
+    "step_budget_exhausted": "This run's 12 steps are used. Start a new one: demo.py reset",
+    "peer_rejected": "A lab service rejected the request; it may have restarted. Run: demo.py reset",
+    "peer_unavailable": "A lab service isn't answering. Run: docker compose up -d --wait, then demo.py reset",
+    "unavailable": "A lab service isn't answering. Run: docker compose up -d --wait, then demo.py reset",
+    "conflict": "The lab's state doesn't allow this now (see the message).",
 }
 
 
@@ -53,8 +68,26 @@ class Client:
                 time.sleep(0.25)
         raise RuntimeError("Readiness timed out")
 
+    def run_with_room(self, steps):
+        """The current run, or a new one if there is none or it lacks room for `steps` more."""
+        ready = self.read("/ready")
+        run = ready["run_id"]
+        reason = None
+        if run is None or any(peer != run for peer in (ready.get("peers") or {}).values()):
+            reason = "the lab had no active run (it restarted or was never reset)"
+        else:
+            health, events = self.read("/health"), self.read("/events?limit=1")
+            used = health["workstation"]["completed_steps"]
+            if used + steps + AGENT_STEPS > STEP_BUDGET:
+                reason = f"the run had used {used} of its {STEP_BUDGET} steps"
+            elif events["latest_sequence"] + steps * EVENTS_PER_STEP + AGENT_EVENTS > EVENT_TAIL:
+                reason = f"the run already had {events['latest_sequence']} events"
+        if reason:
+            run = self.mutate("/operator/reset", {"run_id": run})["run_id"]
+        return run, reason
+
     def attack(self, kind):
-        run = self.run_id()
+        run, reason = self.run_with_room(0 if kind == "tamper" else 1)
         if kind == "exfil":
             result = self.step("helper", run)
         elif kind == "burst":
@@ -70,6 +103,8 @@ class Client:
             result = self.control("block_one_destination", run)
         else:
             raise ValueError("Unknown attack")
+        if reason:
+            result = {**result, "new_run": f"started a new run first: {reason}"}
         return {"attack": kind, "what": ATTACKS[kind], **result}
 
     def scenario(self, name, interval=0.2):
@@ -111,6 +146,18 @@ def main():
     fault = commands.add_parser("fault")
     fault.add_argument("operation", choices=("arm_after_action", "clear"))
     args = parser.parse_args()
+    try:
+        result = run(parser, args)
+    except Rejected as error:
+        # A clear message instead of a traceback; the exit status says it failed.
+        print(json.dumps({"error": error.code, "message": error.message, "cause": error.cause,
+                          "hint": HINTS.get(error.cause) or HINTS.get(error.code)
+                          or "Check the lab: docker compose ps, then demo.py ready"}, indent=2), file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(result, indent=2))
+
+
+def run(parser, args):
     client = Client()
     if args.command == "scenario":
         if not 0 <= args.interval <= 5:
@@ -130,7 +177,7 @@ def main():
         result = client.read("/" + args.command)
     else:
         result = getattr(client, args.command)()
-    print(json.dumps(result, indent=2))
+    return result
 
 
 if __name__ == "__main__":

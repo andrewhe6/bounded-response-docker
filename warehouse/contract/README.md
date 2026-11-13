@@ -16,7 +16,7 @@ The table lists the files in this repository's `warehouse/` folder at `warehouse
 | File in `warehouse/` | Git blob | SHA-256 (LF) |
 | --- | --- | --- |
 | `service.py` | `4caa1eb5003a22e07718e568118dd4c713fd34f7` | `5f8536d744b52d89f02416b87eed3a89ddeb0156ff97e44d1f766baec452b39c` |
-| `demo.py` | `a835282bb3f30536c4efb16a99c69860e5912dba` | `31e3750c20862eb0dbf621b1b5504a2f1d61e1c73cb3fd7c647912b4e125a83d` |
+| `demo.py` | `8d6a43225c08a469338c405d367e096ee60fef98` | `b4994eb77afeb076dc2bfd9a0eb5144e47e1f67f582b9872f5184052dc7f5fc8` |
 | `verify.py` | `22d1c02f30a848958164bf5cef289970e04bf515` | `336f21f1c93ebeb427719d2c9769357f4b084700d08d245dac7ac73f68e378a3` |
 | `compose.yaml` | `842aa045aa07ff07a081530e2c5645cdeea3aac1` | `9b42ad6274498d3658de9099d56404be70ee325de69476b3bff2ab7b5d163ffe` |
 | `Dockerfile` | `8b403d86dc98fd1773c395293369f677acf4d9e7` | `af85722c205320e1d4498a76f51a6acdacb76a845bc4fb1584880dc5b3e7c8f0` |

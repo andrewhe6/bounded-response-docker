@@ -127,7 +127,7 @@ docker compose exec -T orders python demo.py events --limit 100
 
 ### Suspicious activity on demand
 
-`attack <kind>` adds one suspicious activity to the **current** run, so the
+`attack <kind>` adds one suspicious activity to the current run, so the
 agent's automatic watch can detect it while you watch the dashboard. Each kind
 is a short alias for a step or a control the lab already models; none adds an
 API, event or behavior.
@@ -145,9 +145,17 @@ docker compose exec -T orders python demo.py attack exfil
 docker compose exec -T orders python demo.py attack burst
 ```
 
-Each `exfil`, `burst` or `covered-burst` uses one of the run's 12 steps; start
-a new run with `reset` or a `scenario` when they run out. The agent's own
-verification probes need steps too.
+Each `exfil`, `burst` or `covered-burst` uses one of the run's 12 steps. An
+attack starts a new run first, and says so in its `new_run` field, when:
+
+- the lab has no active run, as after a restart or on a fresh boot;
+- the run would keep fewer than 3 steps for the agent's verification probes;
+- the run would grow past about 70 events, leaving no room for the probes'
+  events in the 100-event review.
+
+So an attack works on any lab that is up. Other commands still act only on the
+current run. When one fails, the CLI prints a JSON error with a `hint`, for
+example `Run: demo.py reset`, and exits with status 1.
 
 Normal steps contain order activity only. Suspicious steps additionally record
 a helper task with unknown approval status and one request to the unfamiliar

@@ -53,14 +53,16 @@ Run these from this folder as `docker compose exec -T orders python demo.py
 | --- | --- |
 | `scenario normal`, `suspicious`, `benign_bulk`, `verification_failure` | Starts a new run and performs three steps of that kind |
 | `step orders`, `step helper`, `step bulk` | Performs one more step |
-| `attack exfil`, `burst`, `covered-burst`, `tamper` | Triggers one suspicious activity in the current run, for the agent's automatic watch to detect: an unapproved helper upload, three uploads in one step, a bulk upload under an approved change (a benign lookalike), or a block applied outside the agent |
+| `attack exfil`, `burst`, `covered-burst`, `tamper` | Triggers one suspicious activity, for the agent's automatic watch to detect: an unapproved helper upload, three uploads in one step, a bulk upload under an approved change (a benign lookalike), or a block applied outside the agent. It starts a new run first when the lab has none (after a restart) or the current run lacks room for the agent's verification |
 | `control block_one_destination`, `unblock_one_destination` | Blocks or unblocks the one external destination |
 | `control isolate_workstation`, `reconnect_workstation` | Isolates or reconnects the workstation |
 | `fault clear` | Clears an injected order-service fault |
 | `ready`, `health`, `rules`, `events --limit 100` | Reads the lab's state |
 | `reset` | Starts a new, empty run |
 
-A run allows at most 12 steps. After any container restart, run `reset`.
+A run allows at most 12 steps. After any container restart, run `reset` (an
+`attack` does it for you). A failed command prints a JSON error with a `hint`
+saying what to run, and exits with status 1.
 
 ## Checks without Docker
 
