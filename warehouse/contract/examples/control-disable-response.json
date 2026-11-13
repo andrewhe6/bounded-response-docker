@@ -1,0 +1,51 @@
+{
+  "run_id": "5c44b58d38219de579c09361",
+  "before": {
+    "run_id": "5c44b58d38219de579c09361",
+    "destination": {
+      "name": "archive.example.test",
+      "blocked": false
+    },
+    "flow": {
+      "id": "workstation-07/warehouse-helper>archive.example.test",
+      "restricted": false
+    },
+    "account": {
+      "id": "svc-warehouse-helper",
+      "enabled": true
+    },
+    "workstation": {
+      "id": "workstation-07",
+      "connected": true
+    },
+    "order_intake": {
+      "active": "workstation-07"
+    }
+  },
+  "after": {
+    "run_id": "5c44b58d38219de579c09361",
+    "destination": {
+      "name": "archive.example.test",
+      "blocked": false
+    },
+    "flow": {
+      "id": "workstation-07/warehouse-helper>archive.example.test",
+      "restricted": false
+    },
+    "account": {
+      "id": "svc-warehouse-helper",
+      "enabled": false
+    },
+    "workstation": {
+      "id": "workstation-07",
+      "connected": true
+    },
+    "order_intake": {
+      "active": "workstation-07"
+    }
+  },
+  "event_sequence": {
+    "after": 7,
+    "last": 8
+  }
+}

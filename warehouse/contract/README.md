@@ -415,6 +415,7 @@ never returns them directly; their code can reach a client as the `cause` of `pe
 | Example | Source |
 | --- | --- |
 | `control-restrict-response.json`, `controls-flow-restricted.json`, `step-reconcile-response.json`, `events-flow-restricted.json` | One run, 2026-11-13: a helper step, a flow restriction, a denied helper step and a delivered reconcile step |
+| `control-disable-response.json`, `step-helper-account-disabled-response.json`, `events-account-disabled.json` | One run, 2026-11-13: a helper step, an account disable and a refused helper step |
 
 ## Validation record
 

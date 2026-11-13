@@ -164,6 +164,23 @@ add two processed orders. A destination block denies both processes.
 `/controls` answers only while the gateway and the workstation are on the
 coordinator's run, and never shows fault or scenario state.
 
+## Account disable
+
+`disable_account` disables `svc-warehouse-helper`, the account
+`warehouse-helper` runs as. While it is disabled, a `helper` or `bulk` step
+still submits its two orders, then records one `control_denial` with reason
+`account disabled`, starts no helper process and sends no archive request.
+Orders and `reconcile` don't use the account and are unaffected.
+
+```powershell
+docker compose exec -T orders python demo.py scenario suspicious
+docker compose exec -T orders python demo.py control disable_account
+docker compose exec -T orders python demo.py step helper
+docker compose exec -T orders python demo.py controls
+docker compose exec -T orders python demo.py control enable_account
+docker compose exec -T orders python demo.py step helper
+```
+
 ## Separate verification fault and isolation
 
 The failure scenario arms a trusted test hook; it does not apply a response.
@@ -308,6 +325,8 @@ Only these exact response-control pairs are accepted:
 | `reconnect_workstation` | `workstation-07` |
 | `restrict_network_flow` | `workstation-07/warehouse-helper>archive.example.test` |
 | `allow_network_flow` | `workstation-07/warehouse-helper>archive.example.test` |
+| `disable_account` | `svc-warehouse-helper` |
+| `enable_account` | `svc-warehouse-helper` |
 
 For example, `/control` accepts
 `{"run_id":"<current id>","action":"block_one_destination","target":"archive.example.test"}`.

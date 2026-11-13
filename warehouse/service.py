@@ -30,11 +30,14 @@ CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
             "isolate_workstation": ("workstation", ASSET),
             "reconnect_workstation": ("workstation", ASSET),
             "restrict_network_flow": ("gateway", FLOW),
-            "allow_network_flow": ("gateway", FLOW)}
+            "allow_network_flow": ("gateway", FLOW),
+            "disable_account": ("workstation", ACCOUNT),
+            "enable_account": ("workstation", ACCOUNT)}
 PEER_STATE_CONTROLS = ("block_one_destination", "unblock_one_destination",
                        "isolate_workstation", "reconnect_workstation")
 # An armed fault fires on the first of these (never on activate_backup).
-FORWARD_CONTROLS = ("block_one_destination", "isolate_workstation", "restrict_network_flow")
+FORWARD_CONTROLS = ("block_one_destination", "isolate_workstation", "restrict_network_flow",
+                    "disable_account")
 ACTIVITIES = ("orders", "helper", "bulk", "reconcile")
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
 URLS = {name: os.getenv(name.upper() + "_URL", "http://" + name + ":8000")
@@ -101,7 +104,7 @@ class Lab:
         self.active = False
         self.events = deque(maxlen=256)
         self.sequence = self.dropped = self.processed = self.steps = self.received = 0
-        self.connected = True
+        self.connected = self.account_enabled = True
         self.blocked = self.restricted = self.fault = self.armed = False
         if role == "orders":
             TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +157,7 @@ class Lab:
                     "flow": {"id": FLOW, "restricted": self.restricted}}
         if self.role == "workstation":
             return {"run_id": self.run_id,
-                    "account": {"id": ACCOUNT, "enabled": True},
+                    "account": {"id": ACCOUNT, "enabled": self.account_enabled},
                     "workstation": {"id": ASSET, "connected": self.connected},
                     "order_intake": {"active": ASSET}}
         stale = "Run is stale or reset is incomplete"
@@ -300,6 +303,7 @@ class Lab:
                 require(type(body["run_id"]) is str and len(body["run_id"]) == 24)
                 self.run_id, self.active = body["run_id"], True
                 self.connected, self.blocked, self.restricted = True, False, False
+                self.account_enabled = True
                 self.steps = self.received = 0
                 return {"run_id": self.run_id}
             self.current(body)
@@ -324,8 +328,11 @@ class Lab:
             if self.role == "workstation":
                 if path == "/internal/control":
                     exact(body, ["run_id", "action", "target"])
-                    require(body["target"] == ASSET and body["action"] in (
-                        "isolate_workstation", "reconnect_workstation"))
+                    require(type(body["action"]) is str
+                            and CONTROLS.get(body["action"]) == ("workstation", body["target"]))
+                    if body["action"] in ("disable_account", "enable_account"):
+                        self.account_enabled = body["action"] == "enable_account"
+                        return self.controls()
                     self.connected = body["action"] == "reconnect_workstation"
                     return self.health()
                 if path == "/internal/step":
@@ -344,7 +351,10 @@ class Lab:
                         self.emit(ASSET, "network_connection", {"destination": "order-service",
                                   "process": "fulfillment-client", "connection": "completed"})
                     replies = []
-                    if body["activity"] != "orders":
+                    if body["activity"] in ("helper", "bulk") and not self.account_enabled:
+                        # The helper runs as the disabled account: it never starts and sends nothing.
+                        self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
+                    elif body["activity"] != "orders":
                         # reconcile is the approved process; helper and bulk run the unknown one.
                         approved = body["activity"] == "reconcile"
                         process = "inventory-reconciler" if approved else "warehouse-helper"

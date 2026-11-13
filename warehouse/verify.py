@@ -190,6 +190,7 @@ def verify(exchange=http_exchange):
     print("PASS: separate post-response fault visible; reversal preserves fault; explicit clear restores orders")
 
     verify_flow_and_controls(client, rejected)
+    verify_account_disable(client, rejected)
 
     client.reset()
     for _ in range(12):
@@ -285,6 +286,47 @@ def verify_flow_and_controls(client, rejected):
           "/controls leaked operator state")
     print("PASS: flow restriction denies warehouse-helper and forwards inventory-reconciler; a block denies both; "
           "/controls reports every control with contract 2.1 keys and refuses mixed runs")
+
+
+def verify_account_disable(client, rejected):
+    from service import ACCOUNT, DESTINATION
+
+    run = client.reset()["run_id"]
+    before = check_controls(client, run)
+    control = client.control("disable_account")
+    after = check_controls(client, run, enabled=False)
+    check(set(control) == CONTROL_KEYS and (control["before"], control["after"]) == (before, after),
+          "Disable response states")
+    changed = produced(client, run, control)
+    check(len(changed) == 1 and changed[0]["source_asset"] == "workstation"
+          and changed[0]["detail"] == {"action": "disable_account", "target": ACCOUNT}, "Disable control event")
+
+    for activity in ("helper", "bulk"):
+        orders = client.read("/health")["order_service"]["processed_orders"]
+        result = client.step(activity)
+        events = produced(client, run, result)
+        check(result["orders_accepted"] == 2 and result["requests"] == [], f"Disabled {activity} step")
+        denials = [e for e in events if e["event_type"] == "control_denial"]
+        check(len(denials) == 1 and denials[0]["detail"] == {"reason": "account disabled"}
+              and denials[0]["outcome"] == "denied", "Account denial not logged once")
+        check(not any(e["event_type"] in ("process_start", "destination_received")
+                      or e["source_asset"] == "gateway" for e in events), "Disabled account still acted")
+        health = client.read("/health")
+        check(health["healthy"] and health["order_service"]["processed_orders"] == orders + 2,
+              "Account disable damaged mission")
+    check(client.step("reconcile")["requests"] == ["observed"], "Account disable stopped the approved process")
+    check(client.step("orders")["orders_accepted"] == 2, "Account disable stopped orders")
+
+    client.control("enable_account")
+    check_controls(client, run)
+    check(client.step("helper")["requests"] == ["observed"], "Enable did not restore the helper")
+    rejected(lambda: client.mutate("/control", {"run_id": run, "action": "disable_account",
+                                              "target": DESTINATION}), 400, "target_out_of_scope")
+    client.control("disable_account")
+    run = client.reset()["run_id"]
+    check_controls(client, run)
+    print("PASS: account disable refuses helper and bulk activity with one logged denial and no request; "
+          "orders and reconcile continue; enable and reset restore it")
 
 
 @contextlib.contextmanager
