@@ -191,6 +191,7 @@ def verify(exchange=http_exchange):
 
     verify_flow_and_controls(client, rejected)
     verify_account_disable(client, rejected)
+    verify_backup_intake(client, rejected)
 
     client.reset()
     for _ in range(12):
@@ -327,6 +328,65 @@ def verify_account_disable(client, rejected):
     check_controls(client, run)
     print("PASS: account disable refuses helper and bulk activity with one logged denial and no request; "
           "orders and reconcile continue; enable and reset restore it")
+
+
+def order_stations(events):
+    return {e["source_asset"] for e in events
+            if e["event_type"] == "network_connection" and e["detail"]["destination"] == "order-service"}
+
+
+def verify_backup_intake(client, rejected):
+    from service import BACKUP, INTAKE
+
+    run = client.reset()["run_id"]
+    before = check_controls(client, run)
+    control = client.control("activate_backup")
+    after = check_controls(client, run, intake=BACKUP)
+    check(set(control) == CONTROL_KEYS and (control["before"], control["after"]) == (before, after),
+          "Backup response states")
+    changed = produced(client, run, control)
+    check(len(changed) == 1 and changed[0]["detail"] == {"action": "activate_backup", "target": INTAKE},
+          "Backup control event")
+    result = client.step("orders")
+    check(result["orders_accepted"] == 2 and order_stations(produced(client, run, result)) == {BACKUP},
+          "Orders did not come from the backup")
+
+    client.control("isolate_workstation")
+    check_controls(client, run, intake=BACKUP, connected=False)
+    health = client.read("/health")
+    check(health["healthy"] and not health["workstation"]["connected"] and not health["workstation"]["healthy"],
+          "Backup intake does not keep the mission healthy while isolated")
+    orders = health["order_service"]["processed_orders"]
+    result = client.step("orders")
+    check(result["orders_accepted"] == 2 and order_stations(produced(client, run, result)) == {BACKUP},
+          "Isolated run lost backup orders")
+    for activity in ("helper", "reconcile"):
+        result = client.step(activity)
+        events = produced(client, run, result)
+        check(result["orders_accepted"] == 2 and result["requests"] == [], f"Isolated {activity} step")
+        check([e["detail"] for e in events if e["event_type"] == "control_denial"]
+              == [{"reason": "workstation isolated"}], "Isolation denial not logged once")
+        check(not any(e["source_asset"] == "gateway" for e in events), "Isolated workstation still sent")
+    check(client.read("/health")["order_service"]["processed_orders"] == orders + 6, "Backup orders not counted")
+    rejected(lambda: client.control("restore_primary"), 409, "conflict")
+    check_controls(client, run, intake=BACKUP, connected=False)
+
+    client.control("reconnect_workstation")
+    client.control("restore_primary")
+    check_controls(client, run)
+    result = client.step("orders")
+    check(order_stations(produced(client, run, result)) == {"workstation-07"}, "Restore did not return intake")
+    run = client.reset()["run_id"]
+    client.fault("arm_after_action")
+    client.control("activate_backup")
+    check(client.read("/health")["healthy"], "Armed fault fired on activate_backup")
+    client.control("restrict_network_flow")
+    check(not client.read("/health")["order_service"]["available"], "Armed fault did not fire on a forward control")
+    run = client.reset()["run_id"]
+    check_controls(client, run)
+    check(client.read("/health")["healthy"], "Reset left the fault or a control")
+    print("PASS: backup intake keeps orders flowing while workstation-07 is isolated; restore is refused while "
+          "isolated; the armed fault skips activate_backup; reset clears every 2.1 control")
 
 
 @contextlib.contextmanager

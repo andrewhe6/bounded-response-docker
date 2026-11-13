@@ -32,7 +32,9 @@ CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
             "restrict_network_flow": ("gateway", FLOW),
             "allow_network_flow": ("gateway", FLOW),
             "disable_account": ("workstation", ACCOUNT),
-            "enable_account": ("workstation", ACCOUNT)}
+            "enable_account": ("workstation", ACCOUNT),
+            "activate_backup": ("workstation", INTAKE),
+            "restore_primary": ("workstation", INTAKE)}
 PEER_STATE_CONTROLS = ("block_one_destination", "unblock_one_destination",
                        "isolate_workstation", "reconnect_workstation")
 # An armed fault fires on the first of these (never on activate_backup).
@@ -105,6 +107,7 @@ class Lab:
         self.events = deque(maxlen=256)
         self.sequence = self.dropped = self.processed = self.steps = self.received = 0
         self.connected = self.account_enabled = True
+        self.backup = False  # order intake on backup-station-01 instead of workstation-07
         self.blocked = self.restricted = self.fault = self.armed = False
         if role == "orders":
             TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -137,10 +140,15 @@ class Lab:
                     "connected": self.connected, "completed_steps": self.steps}
         try:
             worker = request(URLS["workstation"] + "/health")
+            intake = request(URLS["workstation"] + "/controls")["order_intake"]["active"]
         except Rejected:
             worker = {"healthy": False, "connected": False, "run_id": None}
+            intake = None
         with self.lock:
-            healthy = (self.active and not self.fault and worker["healthy"]
+            # The active intake station must be able to submit: a connected workstation-07,
+            # or backup-station-01 after activate_backup (contract 2.1.0).
+            can_submit = intake == BACKUP or (intake == ASSET and worker["healthy"])
+            healthy = (self.active and not self.fault and can_submit
                        and worker["run_id"] == self.run_id)
             return {"run_id": self.run_id, "healthy": healthy,
                     "order_service": {"available": self.active and not self.fault,
@@ -159,7 +167,7 @@ class Lab:
             return {"run_id": self.run_id,
                     "account": {"id": ACCOUNT, "enabled": self.account_enabled},
                     "workstation": {"id": ASSET, "connected": self.connected},
-                    "order_intake": {"active": ASSET}}
+                    "order_intake": {"active": BACKUP if self.backup else ASSET}}
         stale = "Run is stale or reset is incomplete"
         require(self.active, stale, 409, "run_stale")
         gateway = request(URLS["gateway"] + "/controls")
@@ -273,6 +281,10 @@ class Lab:
                         code="unsupported_action")
                 peer, expected = CONTROLS[action]
                 require(target == expected, "Target is outside control scope", code="target_out_of_scope")
+                if action == "restore_primary":
+                    # Intake can't return to an isolated workstation; nothing changes.
+                    require(self.controls()["workstation"]["connected"], "Primary intake is isolated",
+                            409, "conflict")
                 if action in PEER_STATE_CONTROLS:
                     before = request(URLS[peer] + ("/rules" if peer == "gateway" else "/health"))
                     after = request(URLS[peer] + "/internal/control", body, True)
@@ -303,14 +315,14 @@ class Lab:
                 require(type(body["run_id"]) is str and len(body["run_id"]) == 24)
                 self.run_id, self.active = body["run_id"], True
                 self.connected, self.blocked, self.restricted = True, False, False
-                self.account_enabled = True
+                self.account_enabled, self.backup = True, False
                 self.steps = self.received = 0
                 return {"run_id": self.run_id}
             self.current(body)
             if self.role == "orders":
                 if path == "/internal/events":
                     exact(body, ["run_id", "source_asset", "event_type", "detail", "outcome"])
-                    require(body["source_asset"] in (ASSET, "gateway", "external"))
+                    require(body["source_asset"] in (ASSET, BACKUP, "gateway", "external"))
                     require(body["event_type"] in ("process_start", "network_connection",
                                                   "destination_received", "control_denial"))
                     require(type(body["detail"]) is dict and body["outcome"] in ("observed", "denied", "failed"))
@@ -333,6 +345,9 @@ class Lab:
                     if body["action"] in ("disable_account", "enable_account"):
                         self.account_enabled = body["action"] == "enable_account"
                         return self.controls()
+                    if body["action"] in ("activate_backup", "restore_primary"):
+                        self.backup = body["action"] == "activate_backup"
+                        return self.controls()
                     self.connected = body["action"] == "reconnect_workstation"
                     return self.health()
                 if path == "/internal/step":
@@ -340,7 +355,9 @@ class Lab:
                     require(body["activity"] in ACTIVITIES)
                     require(self.steps < 12, "Step budget exhausted", 409, "step_budget_exhausted")
                     self.steps += 1
-                    if not self.connected:
+                    # Orders come from the active intake station; the backup doesn't need workstation-07.
+                    station = BACKUP if self.backup else ASSET
+                    if not self.connected and not self.backup:
                         self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
                         return {"run_id": self.run_id, "orders_accepted": 0, "requests": []}
                     accepted = 0
@@ -348,10 +365,13 @@ class Lab:
                         result = request(URLS["orders"] + "/internal/order", {
                             "run_id": self.run_id, "order_id": f"order-{self.steps:02d}-{index}"}, True)
                         accepted += int(result["accepted"])
-                        self.emit(ASSET, "network_connection", {"destination": "order-service",
+                        self.emit(station, "network_connection", {"destination": "order-service",
                                   "process": "fulfillment-client", "connection": "completed"})
                     replies = []
-                    if body["activity"] in ("helper", "bulk") and not self.account_enabled:
+                    if body["activity"] != "orders" and not self.connected:
+                        # Helper, bulk and reconcile activity still needs a connected workstation-07.
+                        self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
+                    elif body["activity"] in ("helper", "bulk") and not self.account_enabled:
                         # The helper runs as the disabled account: it never starts and sends nothing.
                         self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
                     elif body["activity"] != "orders":

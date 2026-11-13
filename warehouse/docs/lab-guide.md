@@ -181,6 +181,32 @@ docker compose exec -T orders python demo.py control enable_account
 docker compose exec -T orders python demo.py step helper
 ```
 
+## Backup order intake
+
+`activate_backup` moves order intake to `backup-station-01`, a standby
+station modeled inside the `workstation` service (no fifth container). While
+the backup is active, every step's two orders come from `backup-station-01`,
+whether or not `workstation-07` is isolated. Helper, bulk and reconcile
+activity still needs a connected `workstation-07`. `/health.healthy` is true
+when the run is active, no order fault is active, and the active intake
+station can submit, so isolating `workstation-07` after the backup is active
+leaves the mission healthy. `restore_primary` is refused with `409 "Primary
+intake is isolated"` while `workstation-07` is isolated; reconnect first.
+
+```powershell
+docker compose exec -T orders python demo.py reset
+docker compose exec -T orders python demo.py control activate_backup
+docker compose exec -T orders python demo.py control isolate_workstation
+docker compose exec -T orders python demo.py step orders
+docker compose exec -T orders python demo.py health
+docker compose exec -T orders python demo.py control reconnect_workstation
+docker compose exec -T orders python demo.py control restore_primary
+```
+
+An armed fault fires on the first forward control of any kind (block, flow
+restriction, account disable or isolation), never on `activate_backup`. A
+reset clears all three 2.1.0 controls.
+
 ## Separate verification fault and isolation
 
 The failure scenario arms a trusted test hook; it does not apply a response.
@@ -327,6 +353,8 @@ Only these exact response-control pairs are accepted:
 | `allow_network_flow` | `workstation-07/warehouse-helper>archive.example.test` |
 | `disable_account` | `svc-warehouse-helper` |
 | `enable_account` | `svc-warehouse-helper` |
+| `activate_backup` | `order-intake` |
+| `restore_primary` | `order-intake` |
 
 For example, `/control` accepts
 `{"run_id":"<current id>","action":"block_one_destination","target":"archive.example.test"}`.

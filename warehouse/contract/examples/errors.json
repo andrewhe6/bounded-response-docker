@@ -201,5 +201,12 @@
       "peer": "gateway",
       "cause": "run_stale"
     }
+  },
+  "restore_primary_isolated": {
+    "status": 409,
+    "body": {
+      "error": "Primary intake is isolated",
+      "code": "conflict"
+    }
   }
 }
