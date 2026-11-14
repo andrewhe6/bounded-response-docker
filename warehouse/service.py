@@ -22,7 +22,10 @@ ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "2.1.0"
+CONTRACT_VERSION = "2.2.0"
+# A run's capacity (2.2.0): retained events, steps, and orders the service accepts.
+RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 60, 120
+ORDER_SERVICE = "order-service"
 # /control pairs: action -> (peer that applies it, exact target). The first four report the
 # peer's own state as before/after; the others report two /controls views (contract 2.1.0).
 CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
@@ -34,7 +37,10 @@ CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
             "disable_account": ("workstation", ACCOUNT),
             "enable_account": ("workstation", ACCOUNT),
             "activate_backup": ("workstation", INTAKE),
-            "restore_primary": ("workstation", INTAKE)}
+            "restore_primary": ("workstation", INTAKE),
+            # 2.2.0: a repair, not a containment. It restarts a failed order service and has no
+            # reversal; the coordinator applies it and refuses it while the service is running.
+            "restart_order_service": ("orders", ORDER_SERVICE)}
 PEER_STATE_CONTROLS = ("block_one_destination", "unblock_one_destination",
                        "isolate_workstation", "reconnect_workstation")
 # An armed fault fires on the first of these (never on activate_backup).
@@ -104,7 +110,7 @@ class Lab:
         self.mutations = threading.Lock()
         self.run_id = None
         self.active = False
-        self.events = deque(maxlen=256)
+        self.events = deque(maxlen=RETENTION)
         self.sequence = self.dropped = self.processed = self.steps = self.received = 0
         self.connected = self.account_enabled = True
         self.backup = False  # order intake on backup-station-01 instead of workstation-07
@@ -132,6 +138,11 @@ class Lab:
                  "command": kind}
         self.events.append(event)
         return {"event_id": event["event_id"]}
+
+    def service_state(self):
+        """The order service as restart_order_service reports it before and after (2.2.0)."""
+        return {"run_id": self.run_id, "available": self.active and not self.fault,
+                "processed_orders": self.processed}
 
     def health(self):
         if self.role == "workstation":
@@ -201,7 +212,7 @@ class Lab:
                 return {"run_id": self.run_id, "destination": DESTINATION,
                         "blocked": self.blocked}
             if path == "/events" and self.role == "orders":
-                require(set(query) <= {"limit", "after", "run_id"})
+                require(set(query) <= {"limit", "after", "run_id", "order"})
                 require(all(len(value) == 1 for value in query.values()))
                 try:
                     limit = int(query.get("limit", ["50"])[0])
@@ -209,13 +220,17 @@ class Lab:
                 except ValueError:
                     raise Rejected(400, "Invalid event bounds") from None
                 require(1 <= limit <= 100 and after >= 0)
+                order = query.get("order", ["tail"])[0]
+                require(order in ("tail", "oldest"), "Invalid event order")
                 if "run_id" in query:
                     require(query["run_id"][0] == self.run_id, "Run changed", 409, "run_changed")
                 selected = [e for e in self.events if int(e["event_id"][4:]) > after]
-                # Recent tail by default; after is an exclusive numeric event cursor.
-                return {"run_id": self.run_id, "events": selected[-limit:],
+                # after is an exclusive numeric event cursor. The default is the newest `limit`
+                # events; order=oldest (2.2.0) returns the oldest, so a reader can page forward.
+                return {"run_id": self.run_id,
+                        "events": selected[:limit] if order == "oldest" else selected[-limit:],
                         "latest_sequence": self.sequence, "dropped_events": self.dropped,
-                        "truncated": len(selected) > limit, "retention_limit": 256}
+                        "truncated": len(selected) > limit, "retention_limit": RETENTION}
         raise Rejected(404, "Unknown read route")
 
     def reset(self):
@@ -244,7 +259,7 @@ class Lab:
             if path == "/operator/step":
                 exact(body, ["run_id", "activity"])
                 require(body["activity"] in ACTIVITIES)
-                require(self.steps < 12, "Run step budget exhausted", 409, "step_budget_exhausted")
+                require(self.steps < STEP_BUDGET, "Run step budget exhausted", 409, "step_budget_exhausted")
                 self.steps += 1
                 with self.lock:
                     start = self.sequence
@@ -281,6 +296,16 @@ class Lab:
                         code="unsupported_action")
                 peer, expected = CONTROLS[action]
                 require(target == expected, "Target is outside control scope", code="target_out_of_scope")
+                if action == "restart_order_service":
+                    with self.lock:
+                        # A running service has nothing to restart; nothing changes.
+                        require(self.fault, "The order service is running", 409, "conflict")
+                        before, start = self.service_state(), self.sequence
+                        self.fault = False
+                        self.emit(ORDER_SERVICE, "control_changed", {"action": action, "target": target})
+                        self.emit(ORDER_SERVICE, "health_condition", {"available": True})
+                        return {"run_id": self.run_id, "before": before, "after": self.service_state(),
+                                "event_sequence": {"after": start, "last": self.sequence}}
                 if action == "restore_primary":
                     # Intake can't return to an isolated workstation; nothing changes.
                     require(self.controls()["workstation"]["connected"], "Primary intake is isolated",
@@ -330,7 +355,7 @@ class Lab:
                 if path == "/internal/order":
                     exact(body, ["run_id", "order_id"])
                     require(type(body["order_id"]) is str and len(body["order_id"]) <= 48)
-                    require(self.processed < 24, "Order budget exhausted", 409)
+                    require(self.processed < ORDER_BUDGET, "Order budget exhausted", 409)
                     outcome = "failed" if self.fault else "observed"
                     if not self.fault:
                         self.processed += 1
@@ -353,7 +378,7 @@ class Lab:
                 if path == "/internal/step":
                     exact(body, ["run_id", "activity"])
                     require(body["activity"] in ACTIVITIES)
-                    require(self.steps < 12, "Step budget exhausted", 409, "step_budget_exhausted")
+                    require(self.steps < STEP_BUDGET, "Step budget exhausted", 409, "step_budget_exhausted")
                     self.steps += 1
                     # Orders come from the active intake station; the backup doesn't need workstation-07.
                     station = BACKUP if self.backup else ASSET

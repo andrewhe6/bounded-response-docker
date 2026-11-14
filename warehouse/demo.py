@@ -5,7 +5,7 @@ import os
 import sys
 import time
 
-from service import ACTIVITIES, CONTROLS, Rejected, request
+from service import ACTIVITIES, CONTROLS, RETENTION, STEP_BUDGET, Rejected, request
 
 # Short operator aliases for the suspicious activities the lab already models. Each acts on the
 # current run, as one step or one control; none adds an API, event or behavior.
@@ -18,12 +18,12 @@ ATTACKS = {
 # An attack keeps room in its run for the agent: the Executor's verification probes and one
 # reversal probe need up to 3 steps and about 30 events, and a complete review needs the whole run
 # within the 100-event tail.
-STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = 12, 3, 100, 12, 30
+STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = STEP_BUDGET, 3, RETENTION, 12, 30
 # What to do about each error code the CLI can meet.
 HINTS = {
     "run_stale": "No active run (the lab restarted, or a reset is incomplete). Run: demo.py reset",
     "run_changed": "The run changed while this command ran. Run it again.",
-    "step_budget_exhausted": "This run's 12 steps are used. Start a new one: demo.py reset",
+    "step_budget_exhausted": f"This run's {STEP_BUDGET} steps are used. Start a new one: demo.py reset",
     "peer_rejected": "A lab service rejected the request; it may have restarted. Run: demo.py reset",
     "peer_unavailable": "A lab service isn't answering. Run: docker compose up -d --wait, then demo.py reset",
     "unavailable": "A lab service isn't answering. Run: docker compose up -d --wait, then demo.py reset",

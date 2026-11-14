@@ -50,7 +50,7 @@ def http_exchange(url, body=None, authenticated=False):
 
 def verify(exchange=http_exchange):
     from demo import Client
-    from service import DESTINATION, URLS, Rejected, request
+    from service import DESTINATION, RETENTION, STEP_BUDGET, URLS, Rejected, request
 
     client = Client()
     ready = client.ready()
@@ -189,18 +189,76 @@ def verify(exchange=http_exchange):
     check(client.read("/health")["healthy"] and client.step()["orders_accepted"] == 2, "Fault clear failed")
     print("PASS: separate post-response fault visible; reversal preserves fault; explicit clear restores orders")
 
+    verify_restart(client, rejected)
+    verify_paging(client)
+
     verify_flow_and_controls(client, rejected)
     verify_account_disable(client, rejected)
     verify_backup_intake(client, rejected)
 
     client.reset()
-    for _ in range(12):
-        client.step("bulk")
+    for _ in range(STEP_BUDGET):
+        client.step()
     bounded = client.read("/events?limit=5")
     check(len(bounded["events"]) == 5 and bounded["truncated"], "Unbounded event read")
+    check(bounded["retention_limit"] == RETENTION, "Retention limit")
     rejected(lambda: client.step(), 409, "step_budget_exhausted")
+    check(client.read("/health")["order_service"]["processed_orders"] == 2 * STEP_BUDGET, "Order budget")
     client.reset()
-    print("PASS: bounded reads and step budget; final state reset")
+    print(f"PASS: bounded reads and the {STEP_BUDGET}-step budget; final state reset")
+
+
+def verify_restart(client, rejected):
+    """Contract 2.2.0: restart_order_service repairs a failed order service, and only a failed one."""
+    run = client.reset()["run_id"]
+    client.step()
+    rejected(lambda: client.control("restart_order_service"), 409, "conflict")
+    client.fault("arm_after_action")
+    client.control("restrict_network_flow")
+    check(not client.read("/health")["healthy"], "Fault not visible after the control")
+    client.control("allow_network_flow")
+    restarted = client.control("restart_order_service")
+    check(set(restarted) == CONTROL_KEYS and restarted["run_id"] == run, "Restart response keys")
+    check(restarted["before"] == {"run_id": run, "available": False, "processed_orders": 2}
+          and restarted["after"] == {"run_id": run, "available": True, "processed_orders": 2},
+          f"Restart before/after {restarted['before']} {restarted['after']}")
+    events = produced(client, run, restarted)
+    check([(e["source_asset"], e["event_type"], e["detail"]) for e in events] == [
+        ("order-service", "control_changed", {"action": "restart_order_service", "target": "order-service"}),
+        ("order-service", "health_condition", {"available": True})], f"Restart events {events}")
+    check(client.read("/health")["healthy"] and client.step()["orders_accepted"] == 2, "Restart did not repair")
+    rejected(lambda: client.control("restart_order_service"), 409, "conflict")
+    check_controls(client, run)
+    print("PASS: restart_order_service repairs a failed order service, is refused while it runs, "
+          "and changes no other control")
+
+
+def verify_paging(client):
+    """Contract 2.2.0: order=oldest pages forward through a run longer than one read."""
+    from service import Rejected
+
+    run = client.reset()["run_id"]
+    for _ in range(15):
+        client.step("bulk")
+    tail = client.read("/events?limit=100")
+    check(tail["truncated"] and tail["latest_sequence"] > 100, "Run too short to page")
+    pages, after = [], 0
+    while True:
+        page = client.read(f"/events?limit=100&after={after}&order=oldest&run_id={run}")
+        pages += page["events"]
+        if not page["truncated"]:
+            break
+        after = int(page["events"][-1]["event_id"][4:])
+    check([e["event_id"] for e in pages] == [f"evt-{i:06d}" for i in range(1, tail["latest_sequence"] + 1)],
+          "Pages do not cover the run in order")
+    check(pages[-100:] == tail["events"], "Pages disagree with the tail")
+    try:
+        client.read("/events?limit=100&order=newest")
+        check(False, "Unknown order accepted")
+    except Rejected as exc:
+        check(exc.status == 400, "Unknown order status")
+    client.reset()
+    print("PASS: order=oldest pages forward through the whole run; the default stays the tail")
 
 
 def produced(client, run, result):

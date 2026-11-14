@@ -103,7 +103,7 @@ exactly three steps, spaced 0.2 seconds apart (no background workload). Each
 step attempts exactly two orders. `--interval` permits 0–5 seconds between
 steps. Running `normal` or `suspicious` therefore processes six orders with the
 same order cadence; helper requests account for the additional wall time.
-Each run permits at most 12 steps total. Reset for another demonstration when
+Each run permits at most 60 steps total. Reset for another demonstration when
 the budget is exhausted. A step is synchronous and contains no retries.
 
 ```powershell
@@ -145,7 +145,7 @@ docker compose exec -T orders python demo.py attack exfil
 docker compose exec -T orders python demo.py attack burst
 ```
 
-Each `exfil`, `burst` or `covered-burst` uses one of the run's 12 steps. An
+Each `exfil`, `burst` or `covered-burst` uses one of the run's 60 steps. An
 attack starts a new run first, and says so in its `new_run` field, when:
 
 - the lab has no active run, as after a restart or on a fresh boot;
@@ -270,8 +270,11 @@ docker compose exec -T orders python demo.py step orders
 
 Unblocking restores the destination request path; it **does not clear the
 unrelated order fault**. Mission health remains unhealthy and orders remain
-unaccepted until trusted `fault clear` or `reset`. Fault clear also disarms a
-pending fault, but never changes a gateway rule or reconnects a workstation.
+unaccepted until a repair, trusted `fault clear`, or `reset`. The repair is the
+control `restart_order_service` (contract 2.2.0): it restarts the failed service
+and is refused while the service runs. The agent may propose it; you approve it
+in the agent's dashboard. Fault clear also disarms a pending fault, but never
+changes a gateway rule or reconnects a workstation.
 Isolation independently prevents workstation steps and makes aggregate mission
 health unhealthy. Reconnection restores that control only.
 
@@ -319,14 +322,15 @@ Read evidence on port 8765:
 
 | Method/path | Result |
 | --- | --- |
-| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`2.1.0`); `peers` gives each peer's run ID (null after a peer restart until reset) |
-| `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard |
+| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`2.2.0`); `peers` gives each peer's run ID (null after a peer restart until reset) |
+| `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard; `order=oldest` pages forward from the cursor (2.2.0) |
 | `GET /health` | Neutral run ID, aggregate mission health, order availability/count, workstation connectivity/steps, telemetry retention/drop counts |
 | `GET /rules` | Neutral run ID, exact destination, blocked boolean |
 | `GET /controls` | Every control's state: destination, flow, account, workstation and order intake; 409 unless the gateway and workstation are on the coordinator's run |
 
-Events retain at most 256 entries. Reads return the **most recent tail**, not an
-unbounded history or chronological paging API. `truncated`, `dropped_events`,
+Events retain at most 1,024 entries. Reads return the **most recent tail** by
+default; with `order=oldest` they return the oldest events after the cursor, so a
+reader can page through the whole retained run. `truncated`, `dropped_events`,
 `latest_sequence`, and `retention_limit` make omissions observable. Consumers
 must handle a changed run ID, compare it across reads, and disclose incomplete
 evidence; `after` is meaningful only within its run.

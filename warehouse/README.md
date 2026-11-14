@@ -39,9 +39,10 @@ inside the `orders` container. Notes for agent developers are in the agent
 repository's
 [docs/warehouse-integration.md](https://github.com/andrewhe6/bounded-response-agent/blob/main/docs/warehouse-integration.md).
 
-**Contract version.** This lab implements API version 2.1.0
-(`warehouse-v2.1.0`): six response controls with their reversals, a
-`GET /controls` read route and a `reconcile` step, on top of version 2.0.0.
+**Contract version.** This lab implements API version 2.2.0
+(`warehouse-v2.2.0`): six response controls with their reversals, a
+`restart_order_service` repair, a `GET /controls` read route, a `reconcile`
+step and forward paging of `/events`, on top of version 2.0.0.
 Run the agent against the lab tag its README pins.
 
 ## Operator commands
@@ -56,11 +57,12 @@ Run these from this folder as `docker compose exec -T orders python demo.py
 | `attack exfil`, `burst`, `covered-burst`, `tamper` | Triggers one suspicious activity, for the agent's automatic watch to detect: an unapproved helper upload, three uploads in one step, a bulk upload under an approved change (a benign lookalike), or a block applied outside the agent. It starts a new run first when the lab has none (after a restart) or the current run lacks room for the agent's verification |
 | `control block_one_destination`, `unblock_one_destination` | Blocks or unblocks the one external destination |
 | `control isolate_workstation`, `reconnect_workstation` | Isolates or reconnects the workstation |
+| `control restart_order_service` | Restarts a failed order service (contract 2.2.0); refused while it runs. The agent can propose the same repair for your approval |
 | `fault clear` | Clears an injected order-service fault |
 | `ready`, `health`, `rules`, `events --limit 100` | Reads the lab's state |
 | `reset` | Starts a new, empty run |
 
-A run allows at most 12 steps. After any container restart, run `reset` (an
+A run allows at most 60 steps. After any container restart, run `reset` (an
 `attack` does it for you). A failed command prints a JSON error with a `hint`
 saying what to run, and exits with status 1.
 
@@ -104,7 +106,7 @@ Four containers share one image:
 ## Limitations
 
 - Process telemetry is modeled application evidence, not kernel tracing.
-- State is in memory; the event log keeps the newest 256 events.
+- State is in memory; the event log keeps the newest 1,024 events.
 - This is a single-operator teaching lab, not a firewall, an isolation
   mechanism or a production server.
 

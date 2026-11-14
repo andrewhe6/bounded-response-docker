@@ -3,6 +3,23 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v2.2.0 (2026-11-14, to be tagged)
+
+API version 2.2.0, a MINOR release: no existing response changes its key set. It lets the agent
+bring the lab back to normal without `demo.py reset`. `/ready` reports
+`"contract_version": "2.2.0"`.
+
+- **Added** the `/control` action `restart_order_service` on `order-service`, applied by the
+  coordinator: a repair that restarts a failed order service, with no reversal. It answers
+  `409 "The order service is running"` (`conflict`) when nothing has failed.
+- **Added** the `/events` query parameter `order`: `tail` (default) or `oldest`, which returns the
+  oldest `limit` events after `after` so a reader can page through a whole run.
+  `400 "Invalid event order"` for any other value.
+- **Changed** a run's capacity: 1,024 retained events (`retention_limit`), 60 steps and 120 orders,
+  up from 256, 12 and 24.
+- **Added** `verify.py` checks for the restart and for paging; the step-budget check uses 60.
+- `demo.py` reads the new step budget and retention from `service.py`.
+
 ## warehouse-v2.1.0 (2026-11-13)
 
 API version 2.1.0, a MINOR release: every addition is of a kind the version 2

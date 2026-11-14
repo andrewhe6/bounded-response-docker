@@ -15,7 +15,7 @@
       "required": ["available", "processed_orders"],
       "properties": {
         "available": {"type": "boolean"},
-        "processed_orders": {"type": "integer", "minimum": 0, "maximum": 24}
+        "processed_orders": {"type": "integer", "minimum": 0, "maximum": 120}
       }
     },
     "workstation": {
@@ -30,7 +30,7 @@
       "required": ["healthy", "retained_events", "dropped_events"],
       "properties": {
         "healthy": {"type": "boolean"},
-        "retained_events": {"type": "integer", "minimum": 0, "maximum": 256},
+        "retained_events": {"type": "integer", "minimum": 0, "maximum": 1024},
         "dropped_events": {"type": "integer", "minimum": 0}
       }
     }
@@ -51,7 +51,7 @@
         "source_asset": {"const": "workstation-07"},
         "healthy": {"type": "boolean"},
         "connected": {"type": "boolean"},
-        "completed_steps": {"type": "integer", "minimum": 0, "maximum": 12}
+        "completed_steps": {"type": "integer", "minimum": 0, "maximum": 60}
       }
     },
     "workstation_unreachable": {
