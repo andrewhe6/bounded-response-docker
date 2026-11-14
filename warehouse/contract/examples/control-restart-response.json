@@ -1,0 +1,17 @@
+{
+  "run_id": "418d43921e5cac563ff0c601",
+  "before": {
+    "run_id": "418d43921e5cac563ff0c601",
+    "available": false,
+    "processed_orders": 6
+  },
+  "after": {
+    "run_id": "418d43921e5cac563ff0c601",
+    "available": true,
+    "processed_orders": 6
+  },
+  "event_sequence": {
+    "after": 31,
+    "last": 33
+  }
+}

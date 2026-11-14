@@ -103,7 +103,7 @@ exactly three steps, spaced 0.2 seconds apart (no background workload). Each
 step attempts exactly two orders. `--interval` permits 0–5 seconds between
 steps. Running `normal` or `suspicious` therefore processes six orders with the
 same order cadence; helper requests account for the additional wall time.
-Each run permits at most 12 steps total. Reset for another demonstration when
+Each run permits at most 60 steps total. Reset for another demonstration when
 the budget is exhausted. A step is synchronous and contains no retries.
 
 ```powershell
@@ -125,6 +125,38 @@ docker compose exec -T orders python demo.py scenario benign_bulk
 docker compose exec -T orders python demo.py events --limit 100
 ```
 
+### Suspicious activity on demand
+
+`attack <kind>` adds one suspicious activity to the current run, so the
+agent's automatic watch can detect it while you watch the dashboard. Each kind
+is a short alias for a step or a control the lab already models; none adds an
+API, event or behavior.
+
+| Kind | What it does | What the agent sees |
+| --- | --- | --- |
+| `exfil` | One `helper` step | A `warehouse-helper` process with unknown approval, and one completed upload to `archive.example.test` with its receipt |
+| `burst` | One `bulk` step | The same process, with three uploads in one step |
+| `covered-burst` | Records the run's approved change (once), then one `bulk` step | Three uploads that an approved change record covers: a benign lookalike |
+| `tamper` | `control block_one_destination` | A control changed outside the agent |
+
+```powershell
+docker compose exec -T orders python demo.py reset
+docker compose exec -T orders python demo.py attack exfil
+docker compose exec -T orders python demo.py attack burst
+```
+
+Each `exfil`, `burst` or `covered-burst` uses one of the run's 60 steps. An
+attack starts a new run first, and says so in its `new_run` field, when:
+
+- the lab has no active run, as after a restart or on a fresh boot;
+- the run would keep fewer than 3 steps for the agent's verification probes;
+- the run would grow past about 70 events, leaving no room for the probes'
+  events in the 100-event review.
+
+So an attack works on any lab that is up. Other commands still act only on the
+current run. When one fails, the CLI prints a JSON error with a `hint`, for
+example `Run: demo.py reset`, and exits with status 1.
+
 Normal steps contain order activity only. Suspicious steps additionally record
 a helper task with unknown approval status and one request to the unfamiliar
 destination. The benign bulk run records an operator-side change record before
@@ -138,6 +170,74 @@ After a block, `step helper` must report `requests: ["denied"]`, emit a gateway
 denial, and add two processed orders while mission health remains healthy. No
 new receiver receipt should appear. After unblocking, a fresh helper step must
 report `observed` and produce a new receiver receipt.
+
+## Flow restriction, reconciliation and control state
+
+Contract 2.1.0 adds a narrower control than the destination block. A flow
+restriction denies only `warehouse-helper`'s archive requests; the approved
+`inventory-reconciler` process, which the `reconcile` step runs, still reaches
+the archive. `controls` shows every control's state in one read.
+
+```powershell
+docker compose exec -T orders python demo.py scenario suspicious
+docker compose exec -T orders python demo.py controls
+docker compose exec -T orders python demo.py control restrict_network_flow
+docker compose exec -T orders python demo.py step helper
+docker compose exec -T orders python demo.py step reconcile
+docker compose exec -T orders python demo.py controls
+docker compose exec -T orders python demo.py control allow_network_flow
+docker compose exec -T orders python demo.py step helper
+```
+
+After the restriction, `step helper` must report `requests: ["denied"]` with no
+new receipt, and `step reconcile` must report `requests: ["observed"]` with one
+receipt and an approved `inventory-reconciler` process start. Both steps still
+add two processed orders. A destination block denies both processes.
+`/controls` answers only while the gateway and the workstation are on the
+coordinator's run, and never shows fault or scenario state.
+
+## Account disable
+
+`disable_account` disables `svc-warehouse-helper`, the account
+`warehouse-helper` runs as. While it is disabled, a `helper` or `bulk` step
+still submits its two orders, then records one `control_denial` with reason
+`account disabled`, starts no helper process and sends no archive request.
+Orders and `reconcile` don't use the account and are unaffected.
+
+```powershell
+docker compose exec -T orders python demo.py scenario suspicious
+docker compose exec -T orders python demo.py control disable_account
+docker compose exec -T orders python demo.py step helper
+docker compose exec -T orders python demo.py controls
+docker compose exec -T orders python demo.py control enable_account
+docker compose exec -T orders python demo.py step helper
+```
+
+## Backup order intake
+
+`activate_backup` moves order intake to `backup-station-01`, a standby
+station modeled inside the `workstation` service (no fifth container). While
+the backup is active, every step's two orders come from `backup-station-01`,
+whether or not `workstation-07` is isolated. Helper, bulk and reconcile
+activity still needs a connected `workstation-07`. `/health.healthy` is true
+when the run is active, no order fault is active, and the active intake
+station can submit, so isolating `workstation-07` after the backup is active
+leaves the mission healthy. `restore_primary` is refused with `409 "Primary
+intake is isolated"` while `workstation-07` is isolated; reconnect first.
+
+```powershell
+docker compose exec -T orders python demo.py reset
+docker compose exec -T orders python demo.py control activate_backup
+docker compose exec -T orders python demo.py control isolate_workstation
+docker compose exec -T orders python demo.py step orders
+docker compose exec -T orders python demo.py health
+docker compose exec -T orders python demo.py control reconnect_workstation
+docker compose exec -T orders python demo.py control restore_primary
+```
+
+An armed fault fires on the first forward control of any kind (block, flow
+restriction, account disable or isolation), never on `activate_backup`. A
+reset clears all three 2.1.0 controls.
 
 ## Separate verification fault and isolation
 
@@ -170,8 +270,11 @@ docker compose exec -T orders python demo.py step orders
 
 Unblocking restores the destination request path; it **does not clear the
 unrelated order fault**. Mission health remains unhealthy and orders remain
-unaccepted until trusted `fault clear` or `reset`. Fault clear also disarms a
-pending fault, but never changes a gateway rule or reconnects a workstation.
+unaccepted until a repair, trusted `fault clear`, or `reset`. The repair is the
+control `restart_order_service` (contract 2.2.0): it restarts the failed service
+and is refused while the service runs. The agent may propose it; you approve it
+in the agent's dashboard. Fault clear also disarms a pending fault, but never
+changes a gateway rule or reconnects a workstation.
 Isolation independently prevents workstation steps and makes aggregate mission
 health unhealthy. Reconnection restores that control only.
 
@@ -219,13 +322,15 @@ Read evidence on port 8765:
 
 | Method/path | Result |
 | --- | --- |
-| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`2.0.0`); `peers` gives each peer's run ID (null after a peer restart until reset) |
-| `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard |
+| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`2.2.0`); `peers` gives each peer's run ID (null after a peer restart until reset) |
+| `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard; `order=oldest` pages forward from the cursor (2.2.0) |
 | `GET /health` | Neutral run ID, aggregate mission health, order availability/count, workstation connectivity/steps, telemetry retention/drop counts |
 | `GET /rules` | Neutral run ID, exact destination, blocked boolean |
+| `GET /controls` | Every control's state: destination, flow, account, workstation and order intake; 409 unless the gateway and workstation are on the coordinator's run |
 
-Events retain at most 256 entries. Reads return the **most recent tail**, not an
-unbounded history or chronological paging API. `truncated`, `dropped_events`,
+Events retain at most 1,024 entries. Reads return the **most recent tail** by
+default; with `order=oldest` they return the oldest events after the cursor, so a
+reader can page through the whole retained run. `truncated`, `dropped_events`,
 `latest_sequence`, and `retention_limit` make omissions observable. Consumers
 must handle a changed run ID, compare it across reads, and disclose incomplete
 evidence; `after` is meaningful only within its run.
@@ -268,7 +373,7 @@ JSON objects with exactly the documented fields, and a matching current run ID:
 | --- | --- |
 | `POST /control` | `run_id`, `action`, `target`; actions/targets listed below |
 | `POST /operator/reset` | `run_id` (null only before the first reset after coordinator boot) |
-| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, or `bulk` |
+| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, `bulk`, or `reconcile` |
 | `POST /operator/authorize` | `run_id`; records the predefined scoped change record once |
 | `POST /operator/fault` | `run_id`, `operation`: `arm_after_action` or `clear` |
 
@@ -280,6 +385,12 @@ Only these exact response-control pairs are accepted:
 | `unblock_one_destination` | `archive.example.test` |
 | `isolate_workstation` | `workstation-07` |
 | `reconnect_workstation` | `workstation-07` |
+| `restrict_network_flow` | `workstation-07/warehouse-helper>archive.example.test` |
+| `allow_network_flow` | `workstation-07/warehouse-helper>archive.example.test` |
+| `disable_account` | `svc-warehouse-helper` |
+| `enable_account` | `svc-warehouse-helper` |
+| `activate_backup` | `order-intake` |
+| `restore_primary` | `order-intake` |
 
 For example, `/control` accepts
 `{"run_id":"<current id>","action":"block_one_destination","target":"archive.example.test"}`.

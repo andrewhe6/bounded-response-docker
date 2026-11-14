@@ -191,5 +191,5 @@
   "latest_sequence": 12,
   "dropped_events": 0,
   "truncated": false,
-  "retention_limit": 256
+  "retention_limit": 1024
 }

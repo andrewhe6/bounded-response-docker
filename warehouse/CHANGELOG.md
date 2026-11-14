@@ -3,6 +3,62 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v2.2.0 (2026-11-14, to be tagged)
+
+API version 2.2.0, a MINOR release: no existing response changes its key set. It lets the agent
+bring the lab back to normal without `demo.py reset`. `/ready` reports
+`"contract_version": "2.2.0"`.
+
+- **Added** the `/control` action `restart_order_service` on `order-service`, applied by the
+  coordinator: a repair that restarts a failed order service, with no reversal. It answers
+  `409 "The order service is running"` (`conflict`) when nothing has failed.
+- **Added** the `/events` query parameter `order`: `tail` (default) or `oldest`, which returns the
+  oldest `limit` events after `after` so a reader can page through a whole run.
+  `400 "Invalid event order"` for any other value.
+- **Changed** a run's capacity: 1,024 retained events (`retention_limit`), 60 steps and 120 orders,
+  up from 256, 12 and 24.
+- **Added** `verify.py` checks for the restart and for paging; the step-budget check uses 60.
+- `demo.py` reads the new step budget and retention from `service.py`.
+
+## warehouse-v2.1.0 (2026-11-13)
+
+API version 2.1.0, a MINOR release: every addition is of a kind the version 2
+compatibility rule allows, and no existing response changes its key set. It
+adds the controls for the course description's remaining response
+alternatives. `/ready` reports `"contract_version": "2.1.0"`.
+
+- **Added** six `/control` pairs, each with one exact target:
+  `restrict_network_flow` and `allow_network_flow` on
+  `workstation-07/warehouse-helper>archive.example.test` (gateway),
+  `disable_account` and `enable_account` on `svc-warehouse-helper`, and
+  `activate_backup` and `restore_primary` on `order-intake` (workstation
+  service). Their responses carry two `/controls` views.
+- **Added** `GET /controls`: the state of the destination, the flow, the
+  account, the workstation and order intake. It answers only while the gateway
+  and the workstation are on the coordinator's run.
+- **Added** the `reconcile` step activity: two orders, then the approved
+  `inventory-reconciler` process sends one archive request.
+- **Added** event variants: archive requests name their process;
+  `control_denial` with reason `account disabled`; order connections from
+  `backup-station-01`; `control_changed` for the new pairs.
+- **Added** `409 "Primary intake is isolated"` (`conflict`) for
+  `restore_primary` while `workstation-07` is isolated.
+- **Changed** the meaning of `/health.healthy`: the active intake station must
+  be able to submit, so with the backup active an isolated `workstation-07`
+  leaves the mission healthy. The key set is unchanged.
+- **Changed** the armed fault: it fires on the first forward control of any
+  kind (block, restriction, disable, isolation), never on `activate_backup`.
+  A reset clears the three new controls.
+- `demo.py` gains `controls`, `step reconcile`, the new control actions, and
+  `attack exfil|burst|covered-burst|tamper`: operator aliases for activities
+  the lab already models, for the agent's automatic watch to detect. An attack
+  starts a new run itself when the lab has none or the run lacks room for the
+  agent. Failed `demo.py` commands print a JSON error with a hint instead of a
+  traceback.
+  `verify.py` gains a `PASS` group for each new control and for `/controls`.
+- `contract/` gains `controls.schema.json`, updated schemas, 12 new examples
+  and one error case, all live captures, and a new validation record.
+
 ## warehouse-v2.0.0 (2026-11-11)
 
 API version 2. It adopts lab gaps G1, G2 and G4: lab pull request #4 merged

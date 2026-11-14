@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:bounded-response-docker:warehouse:v2:events",
   "title": "GET /events, 200 response",
-  "description": "The newest `limit` retained events with a sequence greater than `after`, in ascending order. This is a tail, not a page: events between `after` and the returned tail are omitted when truncated is true, and `after` cannot recover them. Every event's run_id equals the envelope's run_id, sequences are strictly increasing, and command always equals event_type; JSON Schema cannot express those cross-field rules, so consumers check them.",
+  "description": "By default the newest `limit` retained events with a sequence greater than `after`, in ascending order: a tail, so events between `after` and the returned tail are omitted when truncated is true. With order=oldest (2.2.0) the oldest `limit` such events instead, so a reader can page forward with `after` until truncated is false. Every event's run_id equals the envelope's run_id, sequences are strictly increasing, and command always equals event_type; JSON Schema cannot express those cross-field rules, so consumers check them.",
   "type": "object",
   "additionalProperties": false,
   "required": ["run_id", "events", "latest_sequence", "dropped_events", "truncated", "retention_limit"],
@@ -17,7 +17,7 @@
     "latest_sequence": {"type": "integer", "minimum": 0},
     "dropped_events": {"type": "integer", "minimum": 0},
     "truncated": {"type": "boolean"},
-    "retention_limit": {"const": 256}
+    "retention_limit": {"const": 1024}
   },
   "$defs": {
     "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
@@ -30,7 +30,7 @@
         "event_id": {"type": "string", "pattern": "^evt-[0-9]{6,}$"},
         "run_id": {"$ref": "#/$defs/run_id"},
         "source_asset": {"enum": ["workstation-07", "workstation", "gateway", "external",
-                                  "order-service", "change-register"]},
+                                  "order-service", "change-register", "backup-station-01"]},
         "event_type": {"enum": ["order_update", "network_connection", "process_start",
                                 "destination_received", "control_denial", "change_record",
                                 "health_condition", "control_changed"]},
@@ -75,11 +75,11 @@
       }
     },
     "order_connection": {
-      "description": "The workstation's fulfillment client connected to the order service.",
+      "description": "The active order-intake station's fulfillment client connected to the order service: workstation-07, or backup-station-01 after activate_backup (2.1.0).",
       "properties": {
         "event_type": {"const": "network_connection"},
         "command": {"const": "network_connection"},
-        "source_asset": {"const": "workstation-07"},
+        "source_asset": {"enum": ["workstation-07", "backup-station-01"]},
         "outcome": {"const": "observed"},
         "detail": {
           "type": "object",
@@ -94,7 +94,7 @@
       }
     },
     "archive_connection": {
-      "description": "One helper request through the gateway. connection is 'completed' exactly when outcome is 'observed'; otherwise it repeats the outcome.",
+      "description": "One archive request through the gateway, naming the workstation process that sent it: warehouse-helper, or inventory-reconciler (2.1.0). connection is 'completed' exactly when outcome is 'observed'; otherwise it repeats the outcome. A destination block denies both processes; a flow restriction denies only warehouse-helper.",
       "properties": {
         "event_type": {"const": "network_connection"},
         "command": {"const": "network_connection"},
@@ -106,14 +106,14 @@
           "required": ["destination", "process", "connection"],
           "properties": {
             "destination": {"const": "archive.example.test"},
-            "process": {"const": "warehouse-helper"},
+            "process": {"enum": ["warehouse-helper", "inventory-reconciler"]},
             "connection": {"enum": ["completed", "denied", "failed"]}
           }
         }
       }
     },
     "process_start": {
-      "description": "Modeled start of the helper process on the workstation; application evidence, not kernel telemetry.",
+      "description": "Modeled start of a workstation process; application evidence, not kernel telemetry. warehouse-helper has unknown approval; inventory-reconciler (2.1.0, the 'reconcile' activity) is approved.",
       "properties": {
         "event_type": {"const": "process_start"},
         "command": {"const": "process_start"},
@@ -124,10 +124,14 @@
           "additionalProperties": false,
           "required": ["process", "approved_status", "modeled"],
           "properties": {
-            "process": {"const": "warehouse-helper"},
-            "approved_status": {"const": "unknown"},
+            "process": {"enum": ["warehouse-helper", "inventory-reconciler"]},
+            "approved_status": {"enum": ["unknown", "approved"]},
             "modeled": {"const": true}
-          }
+          },
+          "oneOf": [
+            {"properties": {"process": {"const": "warehouse-helper"}, "approved_status": {"const": "unknown"}}},
+            {"properties": {"process": {"const": "inventory-reconciler"}, "approved_status": {"const": "approved"}}}
+          ]
         }
       }
     },
@@ -147,7 +151,7 @@
       }
     },
     "control_denial": {
-      "description": "An isolated workstation refused a step.",
+      "description": "A control refused workstation activity: 'workstation isolated' when an isolated workstation-07 refuses its part of a step, or 'account disabled' (2.1.0) when a helper or bulk step cannot run warehouse-helper because svc-warehouse-helper is disabled.",
       "properties": {
         "event_type": {"const": "control_denial"},
         "command": {"const": "control_denial"},
@@ -157,7 +161,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["reason"],
-          "properties": {"reason": {"const": "workstation isolated"}}
+          "properties": {"reason": {"enum": ["workstation isolated", "account disabled"]}}
         }
       }
     },
@@ -187,7 +191,7 @@
       }
     },
     "health_condition": {
-      "description": "The order service became unavailable (a fault armed by the operator fired after a block or isolation) or available again (fault cleared).",
+      "description": "The order service became unavailable (a fault armed by the operator fired after a forward control: a block or an isolation, and since 2.1.0 also a flow restriction or an account disable, never activate_backup) or available again (fault cleared, or since 2.2.0 restart_order_service).",
       "properties": {
         "event_type": {"const": "health_condition"},
         "command": {"const": "health_condition"},
@@ -209,35 +213,36 @@
         "outcome": {"const": "observed"}
       },
       "oneOf": [
-        {
-          "properties": {
-            "source_asset": {"const": "gateway"},
-            "detail": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["action", "target"],
-              "properties": {
-                "action": {"enum": ["block_one_destination", "unblock_one_destination"]},
-                "target": {"const": "archive.example.test"}
-              }
-            }
-          }
-        },
-        {
-          "properties": {
-            "source_asset": {"const": "workstation"},
-            "detail": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["action", "target"],
-              "properties": {
-                "action": {"enum": ["isolate_workstation", "reconnect_workstation"]},
-                "target": {"const": "workstation-07"}
-              }
-            }
-          }
-        }
+        {"$ref": "#/$defs/control_pair", "properties": {"source_asset": {"const": "gateway"},
+          "detail": {"properties": {"action": {"enum": ["block_one_destination", "unblock_one_destination"]},
+                                    "target": {"const": "archive.example.test"}}}}},
+        {"$ref": "#/$defs/control_pair", "properties": {"source_asset": {"const": "gateway"},
+          "detail": {"properties": {"action": {"enum": ["restrict_network_flow", "allow_network_flow"]},
+                                    "target": {"const": "workstation-07/warehouse-helper>archive.example.test"}}}}},
+        {"$ref": "#/$defs/control_pair", "properties": {"source_asset": {"const": "workstation"},
+          "detail": {"properties": {"action": {"enum": ["isolate_workstation", "reconnect_workstation"]},
+                                    "target": {"const": "workstation-07"}}}}},
+        {"$ref": "#/$defs/control_pair", "properties": {"source_asset": {"const": "workstation"},
+          "detail": {"properties": {"action": {"enum": ["disable_account", "enable_account"]},
+                                    "target": {"const": "svc-warehouse-helper"}}}}},
+        {"$ref": "#/$defs/control_pair", "properties": {"source_asset": {"const": "workstation"},
+          "detail": {"properties": {"action": {"enum": ["activate_backup", "restore_primary"]},
+                                    "target": {"const": "order-intake"}}}}},
+        {"$ref": "#/$defs/control_pair", "properties": {"source_asset": {"const": "order-service"},
+          "detail": {"properties": {"action": {"const": "restart_order_service"},
+                                    "target": {"const": "order-service"}}}}}
       ]
+    },
+    "control_pair": {
+      "description": "The detail shape every control_changed event shares: exactly action and target.",
+      "properties": {
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "target"],
+          "properties": {"action": {"type": "string"}, "target": {"type": "string"}}
+        }
+      }
     }
   }
 }

@@ -1,0 +1,208 @@
+{
+  "run_id": "5c44b58d38219de579c09361",
+  "events": [
+    {
+      "event_id": "evt-000001",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "order-service",
+      "event_type": "order_update",
+      "detail": {
+        "order_id": "order-01-0",
+        "accepted": true
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.080107+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "order_update"
+    },
+    {
+      "event_id": "evt-000002",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "workstation-07",
+      "event_type": "network_connection",
+      "detail": {
+        "destination": "order-service",
+        "process": "fulfillment-client",
+        "connection": "completed"
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.080851+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "network_connection"
+    },
+    {
+      "event_id": "evt-000003",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "order-service",
+      "event_type": "order_update",
+      "detail": {
+        "order_id": "order-01-1",
+        "accepted": true
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.081544+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "order_update"
+    },
+    {
+      "event_id": "evt-000004",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "workstation-07",
+      "event_type": "network_connection",
+      "detail": {
+        "destination": "order-service",
+        "process": "fulfillment-client",
+        "connection": "completed"
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.082194+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "network_connection"
+    },
+    {
+      "event_id": "evt-000005",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "workstation-07",
+      "event_type": "process_start",
+      "detail": {
+        "process": "warehouse-helper",
+        "approved_status": "unknown",
+        "modeled": true
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.082853+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "process_start"
+    },
+    {
+      "event_id": "evt-000006",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "external",
+      "event_type": "destination_received",
+      "detail": {
+        "request_number": 1
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.084941+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "destination_received"
+    },
+    {
+      "event_id": "evt-000007",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "gateway",
+      "event_type": "network_connection",
+      "detail": {
+        "destination": "archive.example.test",
+        "process": "warehouse-helper",
+        "connection": "completed"
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.085792+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "network_connection"
+    },
+    {
+      "event_id": "evt-000008",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "workstation",
+      "event_type": "control_changed",
+      "detail": {
+        "action": "disable_account",
+        "target": "svc-warehouse-helper"
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.165133+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "control_changed"
+    },
+    {
+      "event_id": "evt-000009",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "order-service",
+      "event_type": "order_update",
+      "detail": {
+        "order_id": "order-02-0",
+        "accepted": true
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.167540+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "order_update"
+    },
+    {
+      "event_id": "evt-000010",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "workstation-07",
+      "event_type": "network_connection",
+      "detail": {
+        "destination": "order-service",
+        "process": "fulfillment-client",
+        "connection": "completed"
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.168256+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "network_connection"
+    },
+    {
+      "event_id": "evt-000011",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "order-service",
+      "event_type": "order_update",
+      "detail": {
+        "order_id": "order-02-1",
+        "accepted": true
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.168958+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "order_update"
+    },
+    {
+      "event_id": "evt-000012",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "workstation-07",
+      "event_type": "network_connection",
+      "detail": {
+        "destination": "order-service",
+        "process": "fulfillment-client",
+        "connection": "completed"
+      },
+      "outcome": "observed",
+      "timestamp": "2026-11-13T10:26:51.169585+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "network_connection"
+    },
+    {
+      "event_id": "evt-000013",
+      "run_id": "5c44b58d38219de579c09361",
+      "source_asset": "workstation-07",
+      "event_type": "control_denial",
+      "detail": {
+        "reason": "account disabled"
+      },
+      "outcome": "denied",
+      "timestamp": "2026-11-13T10:26:51.170232+00:00",
+      "workstation_id": "workstation-07",
+      "user_id": "warehouse-operator",
+      "command": "control_denial"
+    }
+  ],
+  "latest_sequence": 13,
+  "dropped_events": 0,
+  "truncated": false,
+  "retention_limit": 1024
+}

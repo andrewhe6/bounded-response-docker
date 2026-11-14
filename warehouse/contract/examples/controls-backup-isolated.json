@@ -1,0 +1,22 @@
+{
+  "run_id": "62a9800817cb81799099efc4",
+  "destination": {
+    "name": "archive.example.test",
+    "blocked": false
+  },
+  "flow": {
+    "id": "workstation-07/warehouse-helper>archive.example.test",
+    "restricted": false
+  },
+  "account": {
+    "id": "svc-warehouse-helper",
+    "enabled": true
+  },
+  "workstation": {
+    "id": "workstation-07",
+    "connected": false
+  },
+  "order_intake": {
+    "active": "backup-station-01"
+  }
+}

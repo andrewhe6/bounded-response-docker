@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:bounded-response-docker:warehouse:v2:control",
   "title": "POST /control on the control listener",
-  "description": "Validate a request body against #/$defs/request and a 200 body against #/$defs/response. Only the four exact action/target pairs exist. A 200 reports the peer's state before and after, and the range of events the control produced; it is not a verified outcome, and a request that leaves the state unchanged still returns 200 and emits control_changed.",
+  "description": "Validate a request body against #/$defs/request and a 200 body against #/$defs/response. Only the exact action/target pairs below exist: four since 2.0.0, six more since 2.1.0, and the repair restart_order_service since 2.2.0. A 200 reports the state before and after, and the range of events the control produced; it is not a verified outcome, and a request that leaves the state unchanged still returns 200 and emits control_changed. The 2.0.0 pairs report two gateway rules or two workstation states, as before; the 2.1.0 pairs report two /controls views; restart_order_service (2.2.0) reports two order-service states and answers 409 conflict while the service is running.",
   "$defs": {
     "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
     "request": {
@@ -12,22 +12,27 @@
       "properties": {
         "run_id": {"$ref": "#/$defs/run_id"},
         "action": {"enum": ["block_one_destination", "unblock_one_destination",
-                            "isolate_workstation", "reconnect_workstation"]},
-        "target": {"enum": ["archive.example.test", "workstation-07"]}
+                            "isolate_workstation", "reconnect_workstation",
+                            "restrict_network_flow", "allow_network_flow",
+                            "disable_account", "enable_account",
+                            "activate_backup", "restore_primary", "restart_order_service"]},
+        "target": {"enum": ["archive.example.test", "workstation-07",
+                            "workstation-07/warehouse-helper>archive.example.test",
+                            "svc-warehouse-helper", "order-intake", "order-service"]}
       },
       "oneOf": [
-        {
-          "properties": {
-            "action": {"enum": ["block_one_destination", "unblock_one_destination"]},
-            "target": {"const": "archive.example.test"}
-          }
-        },
-        {
-          "properties": {
-            "action": {"enum": ["isolate_workstation", "reconnect_workstation"]},
-            "target": {"const": "workstation-07"}
-          }
-        }
+        {"properties": {"action": {"enum": ["block_one_destination", "unblock_one_destination"]},
+                        "target": {"const": "archive.example.test"}}},
+        {"properties": {"action": {"enum": ["isolate_workstation", "reconnect_workstation"]},
+                        "target": {"const": "workstation-07"}}},
+        {"properties": {"action": {"enum": ["restrict_network_flow", "allow_network_flow"]},
+                        "target": {"const": "workstation-07/warehouse-helper>archive.example.test"}}},
+        {"properties": {"action": {"enum": ["disable_account", "enable_account"]},
+                        "target": {"const": "svc-warehouse-helper"}}},
+        {"properties": {"action": {"enum": ["activate_backup", "restore_primary"]},
+                        "target": {"const": "order-intake"}}},
+        {"properties": {"action": {"const": "restart_order_service"},
+                        "target": {"const": "order-service"}}}
       ]
     },
     "response": {
@@ -42,21 +47,37 @@
       },
       "oneOf": [
         {
+          "description": "block_one_destination and unblock_one_destination",
           "properties": {
             "before": {"$ref": "#/$defs/gateway_rule"},
             "after": {"$ref": "#/$defs/gateway_rule"}
           }
         },
         {
+          "description": "isolate_workstation and reconnect_workstation",
           "properties": {
             "before": {"$ref": "#/$defs/workstation_state"},
             "after": {"$ref": "#/$defs/workstation_state"}
+          }
+        },
+        {
+          "description": "The 2.1.0 pairs: restrict/allow_network_flow, disable/enable_account, activate_backup/restore_primary",
+          "properties": {
+            "before": {"$ref": "#/$defs/controls_view"},
+            "after": {"$ref": "#/$defs/controls_view"}
+          }
+        },
+        {
+          "description": "restart_order_service (2.2.0): the order service before (failed) and after (running)",
+          "properties": {
+            "before": {"$ref": "#/$defs/service_state"},
+            "after": {"$ref": "#/$defs/service_state"}
           }
         }
       ]
     },
     "event_sequence": {
-      "description": "The events this control produced are those with after < sequence <= last (G2): its control_changed event, plus a health_condition event when an armed fault fires. last >= after; JSON Schema cannot express that cross-field rule, so consumers check it.",
+      "description": "The events this control produced are those with after < sequence <= last (G2): its control_changed event, plus a health_condition event when an armed fault fires or, for restart_order_service, when the service is available again. last >= after; JSON Schema cannot express that cross-field rule, so consumers check it.",
       "type": "object",
       "additionalProperties": false,
       "required": ["after", "last"],
@@ -84,7 +105,38 @@
         "source_asset": {"const": "workstation-07"},
         "healthy": {"type": "boolean"},
         "connected": {"type": "boolean"},
-        "completed_steps": {"type": "integer", "minimum": 0, "maximum": 12}
+        "completed_steps": {"type": "integer", "minimum": 0, "maximum": 60}
+      }
+    },
+    "service_state": {
+      "description": "The order service as restart_order_service reports it (2.2.0).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "available", "processed_orders"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/run_id"},
+        "available": {"type": "boolean"},
+        "processed_orders": {"type": "integer", "minimum": 0, "maximum": 120}
+      }
+    },
+    "controls_view": {
+      "description": "Exactly the GET /controls body (controls.schema.json), repeated here so this schema stands alone.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "destination", "flow", "account", "workstation", "order_intake"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/run_id"},
+        "destination": {"type": "object", "additionalProperties": false, "required": ["name", "blocked"],
+                        "properties": {"name": {"const": "archive.example.test"}, "blocked": {"type": "boolean"}}},
+        "flow": {"type": "object", "additionalProperties": false, "required": ["id", "restricted"],
+                 "properties": {"id": {"const": "workstation-07/warehouse-helper>archive.example.test"},
+                                "restricted": {"type": "boolean"}}},
+        "account": {"type": "object", "additionalProperties": false, "required": ["id", "enabled"],
+                    "properties": {"id": {"const": "svc-warehouse-helper"}, "enabled": {"type": "boolean"}}},
+        "workstation": {"type": "object", "additionalProperties": false, "required": ["id", "connected"],
+                        "properties": {"id": {"const": "workstation-07"}, "connected": {"type": "boolean"}}},
+        "order_intake": {"type": "object", "additionalProperties": false, "required": ["active"],
+                         "properties": {"active": {"enum": ["workstation-07", "backup-station-01"]}}}
       }
     }
   }

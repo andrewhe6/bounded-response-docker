@@ -16,8 +16,37 @@ from pathlib import Path
 
 DESTINATION = "archive.example.test"
 ASSET = "workstation-07"
+# One flow through the gateway: the helper process on the workstation to the archive.
+FLOW = ASSET + "/warehouse-helper>" + DESTINATION
+ACCOUNT = "svc-warehouse-helper"
+INTAKE = "order-intake"
+BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "2.0.0"
+CONTRACT_VERSION = "2.2.0"
+# A run's capacity (2.2.0): retained events, steps, and orders the service accepts.
+RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 60, 120
+ORDER_SERVICE = "order-service"
+# /control pairs: action -> (peer that applies it, exact target). The first four report the
+# peer's own state as before/after; the others report two /controls views (contract 2.1.0).
+CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
+            "unblock_one_destination": ("gateway", DESTINATION),
+            "isolate_workstation": ("workstation", ASSET),
+            "reconnect_workstation": ("workstation", ASSET),
+            "restrict_network_flow": ("gateway", FLOW),
+            "allow_network_flow": ("gateway", FLOW),
+            "disable_account": ("workstation", ACCOUNT),
+            "enable_account": ("workstation", ACCOUNT),
+            "activate_backup": ("workstation", INTAKE),
+            "restore_primary": ("workstation", INTAKE),
+            # 2.2.0: a repair, not a containment. It restarts a failed order service and has no
+            # reversal; the coordinator applies it and refuses it while the service is running.
+            "restart_order_service": ("orders", ORDER_SERVICE)}
+PEER_STATE_CONTROLS = ("block_one_destination", "unblock_one_destination",
+                       "isolate_workstation", "reconnect_workstation")
+# An armed fault fires on the first of these (never on activate_backup).
+FORWARD_CONTROLS = ("block_one_destination", "isolate_workstation", "restrict_network_flow",
+                    "disable_account")
+ACTIVITIES = ("orders", "helper", "bulk", "reconcile")
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
 URLS = {name: os.getenv(name.upper() + "_URL", "http://" + name + ":8000")
         for name in ("orders", "workstation", "gateway", "external")}
@@ -81,10 +110,11 @@ class Lab:
         self.mutations = threading.Lock()
         self.run_id = None
         self.active = False
-        self.events = deque(maxlen=256)
+        self.events = deque(maxlen=RETENTION)
         self.sequence = self.dropped = self.processed = self.steps = self.received = 0
-        self.connected = True
-        self.blocked = self.fault = self.armed = False
+        self.connected = self.account_enabled = True
+        self.backup = False  # order intake on backup-station-01 instead of workstation-07
+        self.blocked = self.restricted = self.fault = self.armed = False
         if role == "orders":
             TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
             TOKEN_PATH.write_text(secrets.token_urlsafe(32), encoding="utf-8")
@@ -109,6 +139,11 @@ class Lab:
         self.events.append(event)
         return {"event_id": event["event_id"]}
 
+    def service_state(self):
+        """The order service as restart_order_service reports it before and after (2.2.0)."""
+        return {"run_id": self.run_id, "available": self.active and not self.fault,
+                "processed_orders": self.processed}
+
     def health(self):
         if self.role == "workstation":
             return {"run_id": self.run_id, "source_asset": ASSET,
@@ -116,10 +151,15 @@ class Lab:
                     "connected": self.connected, "completed_steps": self.steps}
         try:
             worker = request(URLS["workstation"] + "/health")
+            intake = request(URLS["workstation"] + "/controls")["order_intake"]["active"]
         except Rejected:
             worker = {"healthy": False, "connected": False, "run_id": None}
+            intake = None
         with self.lock:
-            healthy = (self.active and not self.fault and worker["healthy"]
+            # The active intake station must be able to submit: a connected workstation-07,
+            # or backup-station-01 after activate_backup (contract 2.1.0).
+            can_submit = intake == BACKUP or (intake == ASSET and worker["healthy"])
+            healthy = (self.active and not self.fault and can_submit
                        and worker["run_id"] == self.run_id)
             return {"run_id": self.run_id, "healthy": healthy,
                     "order_service": {"available": self.active and not self.fault,
@@ -128,8 +168,31 @@ class Lab:
                     "telemetry": {"healthy": self.active, "retained_events": len(self.events),
                                   "dropped_events": self.dropped}}
 
+    def controls(self):
+        """Every control's state. A peer reports its own; the coordinator joins them."""
+        if self.role == "gateway":
+            return {"run_id": self.run_id,
+                    "destination": {"name": DESTINATION, "blocked": self.blocked},
+                    "flow": {"id": FLOW, "restricted": self.restricted}}
+        if self.role == "workstation":
+            return {"run_id": self.run_id,
+                    "account": {"id": ACCOUNT, "enabled": self.account_enabled},
+                    "workstation": {"id": ASSET, "connected": self.connected},
+                    "order_intake": {"active": BACKUP if self.backup else ASSET}}
+        stale = "Run is stale or reset is incomplete"
+        require(self.active, stale, 409, "run_stale")
+        gateway = request(URLS["gateway"] + "/controls")
+        worker = request(URLS["workstation"] + "/controls")
+        # Answer only while both peers are on this run; never mix runs in one view.
+        require(gateway["run_id"] == self.run_id == worker["run_id"], stale, 409, "run_stale")
+        return {"run_id": self.run_id, "destination": gateway["destination"], "flow": gateway["flow"],
+                "account": worker["account"], "workstation": worker["workstation"],
+                "order_intake": worker["order_intake"]}
+
     def get(self, path, query, control=False):
         require(not control, "No read routes on control listener", 404)
+        if path == "/controls" and self.role == "orders":
+            return self.controls()
         if path == "/ready":
             result = {"ready": True, "service": self.role, "run_id": self.run_id}
             if self.role == "orders":
@@ -143,11 +206,13 @@ class Lab:
         if path == "/rules" and self.role == "orders":
             return request(URLS["gateway"] + "/rules")
         with self.lock:
+            if path == "/controls" and self.role in {"gateway", "workstation"}:
+                return self.controls()
             if path == "/rules" and self.role == "gateway":
                 return {"run_id": self.run_id, "destination": DESTINATION,
                         "blocked": self.blocked}
             if path == "/events" and self.role == "orders":
-                require(set(query) <= {"limit", "after", "run_id"})
+                require(set(query) <= {"limit", "after", "run_id", "order"})
                 require(all(len(value) == 1 for value in query.values()))
                 try:
                     limit = int(query.get("limit", ["50"])[0])
@@ -155,13 +220,17 @@ class Lab:
                 except ValueError:
                     raise Rejected(400, "Invalid event bounds") from None
                 require(1 <= limit <= 100 and after >= 0)
+                order = query.get("order", ["tail"])[0]
+                require(order in ("tail", "oldest"), "Invalid event order")
                 if "run_id" in query:
                     require(query["run_id"][0] == self.run_id, "Run changed", 409, "run_changed")
                 selected = [e for e in self.events if int(e["event_id"][4:]) > after]
-                # Recent tail by default; after is an exclusive numeric event cursor.
-                return {"run_id": self.run_id, "events": selected[-limit:],
+                # after is an exclusive numeric event cursor. The default is the newest `limit`
+                # events; order=oldest (2.2.0) returns the oldest, so a reader can page forward.
+                return {"run_id": self.run_id,
+                        "events": selected[:limit] if order == "oldest" else selected[-limit:],
                         "latest_sequence": self.sequence, "dropped_events": self.dropped,
-                        "truncated": len(selected) > limit, "retention_limit": 256}
+                        "truncated": len(selected) > limit, "retention_limit": RETENTION}
         raise Rejected(404, "Unknown read route")
 
     def reset(self):
@@ -189,8 +258,8 @@ class Lab:
             self.current(body)
             if path == "/operator/step":
                 exact(body, ["run_id", "activity"])
-                require(body["activity"] in ("orders", "helper", "bulk"))
-                require(self.steps < 12, "Run step budget exhausted", 409, "step_budget_exhausted")
+                require(body["activity"] in ACTIVITIES)
+                require(self.steps < STEP_BUDGET, "Run step budget exhausted", 409, "step_budget_exhausted")
                 self.steps += 1
                 with self.lock:
                     start = self.sequence
@@ -223,20 +292,35 @@ class Lab:
             if path == "/control":
                 exact(body, ["run_id", "action", "target"])
                 action, target = body["action"], body["target"]
-                actions = {"block_one_destination": ("gateway", DESTINATION),
-                           "unblock_one_destination": ("gateway", DESTINATION),
-                           "isolate_workstation": ("workstation", ASSET),
-                           "reconnect_workstation": ("workstation", ASSET)}
-                require(type(action) is str and action in actions, "Unsupported action",
+                require(type(action) is str and action in CONTROLS, "Unsupported action",
                         code="unsupported_action")
-                peer, expected = actions[action]
+                peer, expected = CONTROLS[action]
                 require(target == expected, "Target is outside control scope", code="target_out_of_scope")
-                before = request(URLS[peer] + ("/rules" if peer == "gateway" else "/health"))
-                after = request(URLS[peer] + "/internal/control", body, True)
+                if action == "restart_order_service":
+                    with self.lock:
+                        # A running service has nothing to restart; nothing changes.
+                        require(self.fault, "The order service is running", 409, "conflict")
+                        before, start = self.service_state(), self.sequence
+                        self.fault = False
+                        self.emit(ORDER_SERVICE, "control_changed", {"action": action, "target": target})
+                        self.emit(ORDER_SERVICE, "health_condition", {"available": True})
+                        return {"run_id": self.run_id, "before": before, "after": self.service_state(),
+                                "event_sequence": {"after": start, "last": self.sequence}}
+                if action == "restore_primary":
+                    # Intake can't return to an isolated workstation; nothing changes.
+                    require(self.controls()["workstation"]["connected"], "Primary intake is isolated",
+                            409, "conflict")
+                if action in PEER_STATE_CONTROLS:
+                    before = request(URLS[peer] + ("/rules" if peer == "gateway" else "/health"))
+                    after = request(URLS[peer] + "/internal/control", body, True)
+                else:
+                    before = self.controls()
+                    request(URLS[peer] + "/internal/control", body, True)
+                    after = self.controls()
                 with self.lock:
                     start = self.sequence
                     self.emit(peer, "control_changed", {"action": action, "target": target})
-                    if self.armed and action in ("block_one_destination", "isolate_workstation"):
+                    if self.armed and action in FORWARD_CONTROLS:
                         self.armed = False
                         self.fault = True
                         self.emit("order-service", "health_condition", {"available": False})
@@ -255,14 +339,15 @@ class Lab:
                 require(body["previous_run_id"] == self.run_id, "Peer run changed", 409, "peer_run_changed")
                 require(type(body["run_id"]) is str and len(body["run_id"]) == 24)
                 self.run_id, self.active = body["run_id"], True
-                self.connected, self.blocked = True, False
+                self.connected, self.blocked, self.restricted = True, False, False
+                self.account_enabled, self.backup = True, False
                 self.steps = self.received = 0
                 return {"run_id": self.run_id}
             self.current(body)
             if self.role == "orders":
                 if path == "/internal/events":
                     exact(body, ["run_id", "source_asset", "event_type", "detail", "outcome"])
-                    require(body["source_asset"] in (ASSET, "gateway", "external"))
+                    require(body["source_asset"] in (ASSET, BACKUP, "gateway", "external"))
                     require(body["event_type"] in ("process_start", "network_connection",
                                                   "destination_received", "control_denial"))
                     require(type(body["detail"]) is dict and body["outcome"] in ("observed", "denied", "failed"))
@@ -270,7 +355,7 @@ class Lab:
                 if path == "/internal/order":
                     exact(body, ["run_id", "order_id"])
                     require(type(body["order_id"]) is str and len(body["order_id"]) <= 48)
-                    require(self.processed < 24, "Order budget exhausted", 409)
+                    require(self.processed < ORDER_BUDGET, "Order budget exhausted", 409)
                     outcome = "failed" if self.fault else "observed"
                     if not self.fault:
                         self.processed += 1
@@ -280,16 +365,24 @@ class Lab:
             if self.role == "workstation":
                 if path == "/internal/control":
                     exact(body, ["run_id", "action", "target"])
-                    require(body["target"] == ASSET and body["action"] in (
-                        "isolate_workstation", "reconnect_workstation"))
+                    require(type(body["action"]) is str
+                            and CONTROLS.get(body["action"]) == ("workstation", body["target"]))
+                    if body["action"] in ("disable_account", "enable_account"):
+                        self.account_enabled = body["action"] == "enable_account"
+                        return self.controls()
+                    if body["action"] in ("activate_backup", "restore_primary"):
+                        self.backup = body["action"] == "activate_backup"
+                        return self.controls()
                     self.connected = body["action"] == "reconnect_workstation"
                     return self.health()
                 if path == "/internal/step":
                     exact(body, ["run_id", "activity"])
-                    require(body["activity"] in ("orders", "helper", "bulk"))
-                    require(self.steps < 12, "Step budget exhausted", 409, "step_budget_exhausted")
+                    require(body["activity"] in ACTIVITIES)
+                    require(self.steps < STEP_BUDGET, "Step budget exhausted", 409, "step_budget_exhausted")
                     self.steps += 1
-                    if not self.connected:
+                    # Orders come from the active intake station; the backup doesn't need workstation-07.
+                    station = BACKUP if self.backup else ASSET
+                    if not self.connected and not self.backup:
                         self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
                         return {"run_id": self.run_id, "orders_accepted": 0, "requests": []}
                     accepted = 0
@@ -297,35 +390,50 @@ class Lab:
                         result = request(URLS["orders"] + "/internal/order", {
                             "run_id": self.run_id, "order_id": f"order-{self.steps:02d}-{index}"}, True)
                         accepted += int(result["accepted"])
-                        self.emit(ASSET, "network_connection", {"destination": "order-service",
+                        self.emit(station, "network_connection", {"destination": "order-service",
                                   "process": "fulfillment-client", "connection": "completed"})
                     replies = []
-                    if body["activity"] != "orders":
-                        self.emit(ASSET, "process_start", {"process": "warehouse-helper",
-                                  "approved_status": "unknown", "modeled": True})
+                    if body["activity"] != "orders" and not self.connected:
+                        # Helper, bulk and reconcile activity still needs a connected workstation-07.
+                        self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
+                    elif body["activity"] in ("helper", "bulk") and not self.account_enabled:
+                        # The helper runs as the disabled account: it never starts and sends nothing.
+                        self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
+                    elif body["activity"] != "orders":
+                        # reconcile is the approved process; helper and bulk run the unknown one.
+                        approved = body["activity"] == "reconcile"
+                        process = "inventory-reconciler" if approved else "warehouse-helper"
+                        self.emit(ASSET, "process_start", {"process": process,
+                                  "approved_status": "approved" if approved else "unknown", "modeled": True})
                         for _ in range(3 if body["activity"] == "bulk" else 1):
                             result = request(URLS["gateway"] + "/internal/request", {
-                                "run_id": self.run_id, "destination": DESTINATION}, True)
+                                "run_id": self.run_id, "destination": DESTINATION, "process": process}, True)
                             replies.append(result["outcome"])
                     return {"run_id": self.run_id, "orders_accepted": accepted, "requests": replies}
             if self.role == "gateway":
                 if path == "/internal/control":
                     exact(body, ["run_id", "action", "target"])
-                    require(body["target"] == DESTINATION and body["action"] in (
-                        "block_one_destination", "unblock_one_destination"))
+                    require(type(body["action"]) is str
+                            and CONTROLS.get(body["action"]) == ("gateway", body["target"]))
+                    if body["action"] in ("restrict_network_flow", "allow_network_flow"):
+                        self.restricted = body["action"] == "restrict_network_flow"
+                        return self.controls()
                     self.blocked = body["action"] == "block_one_destination"
                     return {"run_id": self.run_id, "destination": DESTINATION, "blocked": self.blocked}
                 if path == "/internal/request":
-                    exact(body, ["run_id", "destination"])
+                    exact(body, ["run_id", "destination", "process"])
                     require(body["destination"] == DESTINATION, "Unknown destination")
-                    outcome = "denied" if self.blocked else "observed"
-                    if not self.blocked:
+                    require(body["process"] in ("warehouse-helper", "inventory-reconciler"))
+                    # A block denies every process; a flow restriction denies only the helper.
+                    denied = self.blocked or (self.restricted and body["process"] == "warehouse-helper")
+                    outcome = "denied" if denied else "observed"
+                    if not denied:
                         try:
                             request(URLS["external"] + "/internal/receive", {"run_id": self.run_id}, True)
                         except Rejected:
                             outcome = "failed"
                     self.emit("gateway", "network_connection", {
-                        "destination": DESTINATION, "process": "warehouse-helper",
+                        "destination": DESTINATION, "process": body["process"],
                         "connection": "completed" if outcome == "observed" else outcome}, outcome)
                     return {"outcome": outcome}
             if self.role == "external" and path == "/internal/receive":
