@@ -77,9 +77,8 @@ py -3.14 -B verify.py --in-process
 This runs the same assertions against the real HTTP handlers in memory, so it
 doesn't test sockets, images or networks. `verify.py --local` starts the
 services as local processes instead. It passes from `warehouse-v1.0.1` on; in
-`warehouse-v1.0.0` it fails (contract gap F1). CI runs both the Docker
-and the in-process checks on a self-hosted runner; see
-[CI_SETUP.md](../CI_SETUP.md).
+`warehouse-v1.0.0` it fails (contract gap F1). There is no CI: run the Docker
+check and both of these before every commit that changes this folder.
 
 ## How it works
 
@@ -115,5 +114,4 @@ Four containers share one image:
 - [docs/lab-guide.md](docs/lab-guide.md): detailed operating notes,
   walkthroughs and API summary.
 - [contract/README.md](contract/README.md): the warehouse API v2 specification.
-- [CI_SETUP.md](../CI_SETUP.md): setting up free, self-hosted CI.
 - [CHANGELOG.md](CHANGELOG.md): this app's releases, tagged `warehouse-v*`.

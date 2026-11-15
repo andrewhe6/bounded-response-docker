@@ -113,8 +113,8 @@ agent repository.
   for agent developers moved to the agent repository's
   `docs/warehouse-integration.md`.
 - **Added CI** on a self-hosted runner only: `warehouse.yml`, with a Docker job
-  and a no-Docker job, plus the repository's billing guard. See
-  [CI_SETUP.md](../CI_SETUP.md).
+  and a no-Docker job, plus the repository's billing guard (removed with all
+  CI on 2026-11-15).
 - The repository root holds the shared `LICENSE` (MIT), `.gitignore` and
   `.gitattributes`, which gives every checkout LF line endings.
 

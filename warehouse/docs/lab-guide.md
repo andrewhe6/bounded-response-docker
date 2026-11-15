@@ -429,8 +429,8 @@ outside agent evidence, and a scenario never invokes `/control` automatically.
 
 Before extraction, the team's baseline (November 2026) ran `verify.py` inside
 Docker successfully on both team laptops, against version 1 of this code at its
-old location in the agent repository. CI repeats the Docker and in-process checks on
-every push that changes this folder; see [CI_SETUP.md](../../CI_SETUP.md).
+old location in the agent repository. There is no CI: the Docker, `--local` and
+`--in-process` checks run locally before every commit that changes this folder.
 
 This is a small, single-operator lab with volatile state, modeled process
 telemetry, a fixed destination, and no durable delivery/retry guarantees. It is

@@ -8,8 +8,8 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --require-hashes --only-binary=:all: -r requirements.txt
 
-# Lint and unit tests. CI builds this stage with --target test and runs it with
-# networking off; the runtime image below never contains it.
+# Lint and unit tests. Build this stage with --target test and run it with
+# networking off (README.md, "Tests and lint"); the runtime image never contains it.
 FROM base AS test
 COPY requirements-dev.txt ./
 RUN pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
