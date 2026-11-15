@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v2:controls",
+  "$id": "urn:bounded-response-docker:warehouse:v3:controls",
   "title": "GET /controls, 200 response (added in 2.1.0)",
   "description": "The state of every control the lab offers, read from the gateway and the workstation. The coordinator answers only while both are on its run; otherwise it returns 409 run_stale. It never reports fault or operator state. order_intake.active names the station whose order submissions the order service accepts: workstation-07, or backup-station-01 after activate_backup.",
   "type": "object",

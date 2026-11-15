@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v2:error",
+  "$id": "urn:bounded-response-docker:warehouse:v3:error",
   "title": "Error body for every non-200 JSON response",
   "description": "error is a fixed message for people; code is the machine-readable category, and consumers classify by HTTP status plus code. Each message has exactly one code (the oneOf below). A failure inside a chain of service calls has code peer_rejected or peer_unavailable and names, in peer, the deepest service that failed; peer_rejected also carries that service's own code in cause when its error body had one. A peer's rejection keeps the status the peer returned. An unsupported HTTP method gets a 501 with an HTML body, outside this schema.",
   "type": "object",
