@@ -25,7 +25,8 @@ SERVICE = re.compile(r"^  ([A-Za-z0-9_.-]+):\s*(#.*)?$")
 INLINE = re.compile(r"^    ports:\s*\[(.*)\]\s*(#.*)?$")
 BLOCK = re.compile(r"^    ports:\s*(#.*)?$")
 ITEM = re.compile(r"""^      -\s*(["']?)([^"'\s#]+)\1\s*(#.*)?$""")
-MAPPING = re.compile(r"^(\d+\.\d+\.\d+\.\d+):(\d+):(\d+)(/tcp|/udp)?$")
+# A host port is a number, or a Compose variable with a numeric default: ${LAB_CONSOLE_PORT:-8767}.
+MAPPING = re.compile(r"^(\d+\.\d+\.\d+\.\d+):(?:(\d+)|\$\{[A-Z_]+:-(\d+)\}):(\d+)(/tcp|/udp)?$")
 
 
 def published(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
@@ -65,7 +66,7 @@ def published(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
             if not mapping:
                 unreadable.append(f"{service}: {entry}")
             else:
-                found.append((service, mapping.group(1), int(mapping.group(2))))
+                found.append((service, mapping.group(1), int(mapping.group(2) or mapping.group(3))))
     return found, unreadable
 
 
@@ -96,9 +97,12 @@ class HostPorts(unittest.TestCase):
                     self.assertIn(port, WAREHOUSE_PORTS, f"warehouse {service} publishes unexpected {port}")
 
     def test_the_parser_rejects_what_it_cannot_read(self) -> None:
-        good = 'services:\n  web:\n    ports: ["127.0.0.1:8765:8000"]\n  api:\n    ports:\n      - "127.0.0.1:8767:8002"\n'
-        self.assertEqual(published(good), ([("web", "127.0.0.1", 8765), ("api", "127.0.0.1", 8767)], []))
+        good = ('services:\n  web:\n    ports: ["127.0.0.1:8765:8000", "127.0.0.1:${LAB_CONSOLE_PORT:-8767}:8002"]\n'
+                '  api:\n    ports:\n      - "127.0.0.1:8768:8002"\n')
+        self.assertEqual(published(good), ([("web", "127.0.0.1", 8765), ("web", "127.0.0.1", 8767),
+                                            ("api", "127.0.0.1", 8768)], []))
         for bad in ('services:\n  web:\n    ports: ["8765:8000"]\n',
+                    'services:\n  web:\n    ports: ["127.0.0.1:${PORT}:8000"]\n',
                     'services:\n  web:\n    ports:\n      - target: 8000\n',
                     'x-common:\n  ports: ["127.0.0.1:1:2"]\n'):
             with self.subTest(text=bad):

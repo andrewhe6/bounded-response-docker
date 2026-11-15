@@ -16,15 +16,18 @@ from pathlib import Path
 
 DESTINATION = "archive.example.test"
 ASSET = "workstation-07"
+LANE_B = "workstation-08"  # 3.0.0: order-intake lane B, and label sync
 # One flow through the gateway: the helper process on the workstation to the archive.
 FLOW = ASSET + "/warehouse-helper>" + DESTINATION
 ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "2.2.0"
-# A run's capacity (2.2.0): retained events, steps, and orders the service accepts.
-RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 60, 120
+CONTRACT_VERSION = "3.0.0"
+# A run's capacity (3.0.0): retained events, steps, and itemized orders the service accepts.
+RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 120, 240
+# The coordinator's peers (3.0.0 adds workstation-08, inventory and reporting).
+PEERS = ("workstation", "workstation-08", "gateway", "external", "inventory", "reporting")
 ORDER_SERVICE = "order-service"
 # /control pairs: action -> (peer that applies it, exact target). The first four report the
 # peer's own state as before/after; the others report two /controls views (contract 2.1.0).
@@ -34,8 +37,9 @@ CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
             "reconnect_workstation": ("workstation", ASSET),
             "restrict_network_flow": ("gateway", FLOW),
             "allow_network_flow": ("gateway", FLOW),
-            "disable_account": ("workstation", ACCOUNT),
-            "enable_account": ("workstation", ACCOUNT),
+            # 3.0.0: the coordinator holds the account state and propagates it to both stations.
+            "disable_account": ("orders", ACCOUNT),
+            "enable_account": ("orders", ACCOUNT),
             "activate_backup": ("workstation", INTAKE),
             "restore_primary": ("workstation", INTAKE),
             # 2.2.0: a repair, not a containment. It restarts a failed order service and has no
@@ -48,8 +52,8 @@ FORWARD_CONTROLS = ("block_one_destination", "isolate_workstation", "restrict_ne
                     "disable_account")
 ACTIVITIES = ("orders", "helper", "bulk", "reconcile")
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
-URLS = {name: os.getenv(name.upper() + "_URL", "http://" + name + ":8000")
-        for name in ("orders", "workstation", "gateway", "external")}
+URLS = {name: os.getenv(name.upper().replace("-", "_") + "_URL", "http://" + name + ":8000")
+        for name in ("orders", *PEERS)}
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -112,6 +116,7 @@ class Lab:
         self.active = False
         self.events = deque(maxlen=RETENTION)
         self.sequence = self.dropped = self.processed = self.steps = self.received = 0
+        # The account state is the coordinator's (3.0.0); each station keeps the copy it was sent.
         self.connected = self.account_enabled = True
         self.backup = False  # order intake on backup-station-01 instead of workstation-07
         self.blocked = self.restricted = self.fault = self.armed = False
@@ -155,11 +160,16 @@ class Lab:
         except Rejected:
             worker = {"healthy": False, "connected": False, "run_id": None}
             intake = None
+        try:
+            lane_b = request(URLS["workstation-08"] + "/health")
+        except Rejected:
+            lane_b = {"healthy": False, "run_id": None}
         with self.lock:
-            # The active intake station must be able to submit: a connected workstation-07,
-            # or backup-station-01 after activate_backup (contract 2.1.0).
+            # Lane A's active station must be able to submit: a connected workstation-07, or
+            # backup-station-01 after activate_backup (contract 2.1.0). So must lane B (3.0.0).
             can_submit = intake == BACKUP or (intake == ASSET and worker["healthy"])
-            healthy = (self.active and not self.fault and can_submit
+            lane_b_up = lane_b["healthy"] is True and lane_b["run_id"] == self.run_id
+            healthy = (self.active and not self.fault and can_submit and lane_b_up
                        and worker["run_id"] == self.run_id)
             return {"run_id": self.run_id, "healthy": healthy,
                     "order_service": {"available": self.active and not self.fault,
@@ -183,11 +193,12 @@ class Lab:
         require(self.active, stale, 409, "run_stale")
         gateway = request(URLS["gateway"] + "/controls")
         worker = request(URLS["workstation"] + "/controls")
-        # Answer only while both peers are on this run; never mix runs in one view.
-        require(gateway["run_id"] == self.run_id == worker["run_id"], stale, 409, "run_stale")
+        lane_b = request(URLS["workstation-08"] + "/health")
+        # Answer only while the gateway and both stations are on this run; never mix runs in one view.
+        require(gateway["run_id"] == self.run_id == worker["run_id"] == lane_b["run_id"], stale, 409, "run_stale")
         return {"run_id": self.run_id, "destination": gateway["destination"], "flow": gateway["flow"],
-                "account": worker["account"], "workstation": worker["workstation"],
-                "order_intake": worker["order_intake"]}
+                "account": {"id": ACCOUNT, "enabled": self.account_enabled},
+                "workstation": worker["workstation"], "order_intake": worker["order_intake"]}
 
     def get(self, path, query, control=False):
         require(not control, "No read routes on control listener", 404)
@@ -198,8 +209,7 @@ class Lab:
             if self.role == "orders":
                 result["contract_version"] = CONTRACT_VERSION
                 # Each peer's run ID exposes a restarted (inactive) peer that still answers.
-                result["peers"] = {peer: request(URLS[peer] + "/ready")["run_id"]
-                                   for peer in ("workstation", "gateway", "external")}
+                result["peers"] = {peer: request(URLS[peer] + "/ready")["run_id"] for peer in PEERS}
             return result
         if path == "/health" and self.role in {"orders", "workstation"}:
             return self.health()
@@ -240,7 +250,8 @@ class Lab:
             self.events.clear()
             self.sequence = self.dropped = self.processed = self.steps = 0
             self.fault = self.armed = False
-        for peer in ("workstation", "gateway", "external"):
+            self.account_enabled = True
+        for peer in PEERS:
             previous = request(URLS[peer] + "/ready")["run_id"]
             request(URLS[peer] + "/internal/reset", {
                 "run_id": self.run_id, "previous_run_id": previous}, True)
@@ -306,6 +317,25 @@ class Lab:
                         self.emit(ORDER_SERVICE, "health_condition", {"available": True})
                         return {"run_id": self.run_id, "before": before, "after": self.service_state(),
                                 "event_sequence": {"after": start, "last": self.sequence}}
+                if action in ("disable_account", "enable_account"):
+                    # 3.0.0: the coordinator's own state, propagated to both stations, which refuse
+                    # svc-warehouse-helper work while it is disabled.
+                    before = self.controls()
+                    enabled = action == "enable_account"
+                    for station in ("workstation", "workstation-08"):
+                        request(URLS[station] + "/internal/account", {"run_id": self.run_id, "enabled": enabled}, True)
+                    with self.lock:
+                        self.account_enabled = enabled
+                    after = self.controls()
+                    with self.lock:
+                        start = self.sequence
+                        self.emit("workstation", "control_changed", {"action": action, "target": target})
+                        if self.armed and action in FORWARD_CONTROLS:
+                            self.armed = False
+                            self.fault = True
+                            self.emit("order-service", "health_condition", {"available": False})
+                        return {"run_id": self.run_id, "before": before, "after": after,
+                                "event_sequence": {"after": start, "last": self.sequence}}
                 if action == "restore_primary":
                     # Intake can't return to an isolated workstation; nothing changes.
                     require(self.controls()["workstation"]["connected"], "Primary intake is isolated",
@@ -363,13 +393,16 @@ class Lab:
                         "order_id": body["order_id"], "accepted": not self.fault}, outcome)
                     return {"accepted": not self.fault, "processed_orders": self.processed}
             if self.role == "workstation":
+                if path == "/internal/account":
+                    # 3.0.0: the coordinator's account state, propagated here.
+                    exact(body, ["run_id", "enabled"])
+                    require(type(body["enabled"]) is bool)
+                    self.account_enabled = body["enabled"]
+                    return self.controls()
                 if path == "/internal/control":
                     exact(body, ["run_id", "action", "target"])
                     require(type(body["action"]) is str
                             and CONTROLS.get(body["action"]) == ("workstation", body["target"]))
-                    if body["action"] in ("disable_account", "enable_account"):
-                        self.account_enabled = body["action"] == "enable_account"
-                        return self.controls()
                     if body["action"] in ("activate_backup", "restore_primary"):
                         self.backup = body["action"] == "activate_backup"
                         return self.controls()
@@ -487,10 +520,18 @@ def handler(lab, control=False):
     return Handler
 
 
+def make_service(role):
+    """The service object for a role: Lab for the version 2 roles, components.py for 3.0.0's."""
+    require(role in URLS)
+    if role in ("orders", "workstation", "gateway", "external"):
+        return Lab(role)
+    import components
+    return components.make(role)
+
+
 def main():
     role = os.environ["ROLE"]
-    require(role in URLS)
-    lab = Lab(role)
+    lab = make_service(role)
     address = os.getenv("BIND", "0.0.0.0")
     if role == "orders":
         control = ThreadingHTTPServer((address, int(os.getenv("CONTROL_PORT", "8001"))), handler(lab, True))
@@ -500,4 +541,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Run as the importable module, so components.py and traffic.py share its classes and state.
+    import service
+    service.main()

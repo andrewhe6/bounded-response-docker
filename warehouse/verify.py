@@ -13,11 +13,12 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-# Contract v2's exact key sets (contract/README.md). Drift from the contract fails here.
-CONTRACT_MAJOR = 2
+# Contract v3's exact key sets (contract/README.md). Drift from the contract fails here.
+CONTRACT_MAJOR = 3
 READY_KEYS = {"ready", "service", "run_id", "contract_version", "peers"}
 PEER_READY_KEYS = {"ready", "service", "run_id"}
-PEERS = {"workstation", "gateway", "external"}
+PEERS = {"workstation", "workstation-08", "gateway", "external", "inventory", "reporting"}
+ROLES = ("orders", "workstation", "workstation-08", "gateway", "external", "inventory", "reporting")
 CONTROL_KEYS = {"run_id", "before", "after", "event_sequence"}
 STEP_KEYS = {"run_id", "orders_accepted", "requests", "event_sequence"}
 SEQUENCE_KEYS = {"after", "last"}
@@ -62,7 +63,7 @@ def verify(exchange=http_exchange):
     status, error = exchange(client.control_url + "/operator/reset", {"run_id": None})
     check(status == 401 and error == {"error": "Unauthorized", "code": "unauthorized"},
           f"Error body {error}")
-    print("PASS: all four service readiness routes; contract v2 keys on /ready and an error body")
+    print("PASS: all seven service readiness routes; contract v3 keys on /ready and an error body")
 
     def rejected(operation, status, code=None):
         try:
@@ -77,8 +78,7 @@ def verify(exchange=http_exchange):
     rejected(lambda: request(client.read_url + "/control", {}, True), 404)
     client.scenario("normal", 0)
     health = client.read("/health")
-    check(client.read("/ready")["peers"] == dict.fromkeys(("workstation", "gateway", "external"),
-                                                          health["run_id"]), "Peer run IDs not reported")
+    check(client.read("/ready")["peers"] == dict.fromkeys(PEERS, health["run_id"]), "Peer run IDs not reported")
     events = client.read("/events?limit=100")["events"]
     check(health["healthy"] and health["order_service"]["processed_orders"] == 6, "Normal orders")
     check(any(e["event_type"] == "order_update" for e in events), "Missing order events")
@@ -127,7 +127,7 @@ def verify(exchange=http_exchange):
     client.control("unblock_one_destination")
     check(client.step("helper")["requests"] == ["observed"], "Unblock failed")
     print("PASS: scoped block logs denial, preserves orders, reversal restores delivery; "
-          "contract v2 keys on /control and step responses")
+          "contract v3 keys on /control and step responses")
 
     client.control("isolate_workstation")
     check(not client.read("/health")["healthy"], "Isolation not visible")
@@ -151,8 +151,11 @@ def verify(exchange=http_exchange):
         "run_id": run, "order_id": "late"}, True), 409)
     for peer, path, extra in (
         ("workstation", "/internal/step", {"activity": "helper"}),
+        ("workstation-08", "/internal/account", {"enabled": False}),
         ("gateway", "/internal/request", {"destination": DESTINATION}),
         ("external", "/internal/receive", {}),
+        ("inventory", "/internal/reserve", {}),
+        ("reporting", "/internal/ambient", {}),
     ):
         rejected(lambda: request(URLS[peer] + path, {"run_id": run, **extra}, True), 409)
         rejected(lambda: request(URLS[peer] + "/internal/reset", {
@@ -455,7 +458,7 @@ def in_process_services():
     original_request, original_path = service.request, service.TOKEN_PATH
     with tempfile.TemporaryDirectory(prefix="warehouse-demo-", dir=Path(__file__).parent) as directory:
         service.TOKEN_PATH = Path(directory) / "control-token"
-        labs = {name: service.Lab(name) for name in ("orders", "workstation", "gateway", "external")}
+        labs = {name: service.make_service(name) for name in ROLES}
 
         class Connection:
             def __init__(self, incoming):
@@ -505,21 +508,20 @@ def local_services():
     with tempfile.TemporaryDirectory(prefix="warehouse-demo-", dir=Path(__file__).parent) as directory:
         # Reserve distinct ports together, then release immediately before starting services.
         with contextlib.ExitStack() as stack:
-            sockets = [stack.enter_context(socket.socket()) for _ in range(5)]
+            sockets = [stack.enter_context(socket.socket()) for _ in range(len(ROLES) + 1)]
             for item in sockets:
                 item.bind(("127.0.0.1", 0))
             ports = [item.getsockname()[1] for item in sockets]
-        names = ("orders", "workstation", "gateway", "external")
+        variables = {name: name.upper().replace("-", "_") + "_URL" for name in ROLES}
         env = os.environ.copy()
-        env.update({name.upper() + "_URL": f"http://127.0.0.1:{port}"
-                    for name, port in zip(names, ports)})
+        env.update({variables[name]: f"http://127.0.0.1:{port}" for name, port in zip(ROLES, ports)})
         env.update(TOKEN_PATH=str(Path(directory) / "control-token"), BIND="127.0.0.1",
-                   CONTROL_PORT=str(ports[4]), PYTHONDONTWRITEBYTECODE="1")
+                   CONTROL_PORT=str(ports[-1]), PYTHONDONTWRITEBYTECODE="1")
         os.environ.update(TOKEN_PATH=env["TOKEN_PATH"], DEMO_READ_URL=env["ORDERS_URL"],
-                          DEMO_CONTROL_URL=f"http://127.0.0.1:{ports[4]}")
-        os.environ.update({name.upper() + "_URL": env[name.upper() + "_URL"] for name in names})
+                          DEMO_CONTROL_URL=f"http://127.0.0.1:{ports[-1]}")
+        os.environ.update({variable: env[variable] for variable in variables.values()})
         try:
-            for name, port in zip(names, ports):
+            for name, port in zip(ROLES, ports):
                 processes.append(subprocess.Popen([sys.executable, "-B", str(Path(__file__).with_name("service.py"))],
                                                   env={**env, "ROLE": name, "PORT": str(port)},
                                                   stdout=subprocess.DEVNULL))
