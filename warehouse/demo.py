@@ -1,4 +1,5 @@
-"""Trusted operator CLI. Run inside orders; credentials never appear in output."""
+"""Trusted operator CLI. Run inside orders. The control credential never appears in output; `console`
+prints the operator console's link, which carries that console's own per-boot token."""
 import argparse
 import json
 import os
@@ -14,11 +15,19 @@ ATTACKS = {
     "burst": "the same helper uploads three times in one step (one bulk step)",
     "covered-burst": "a bulk upload under a recorded, approved change: a benign lookalike",
     "tamper": "archive.example.test is blocked from the lab CLI, outside the agent (one control)",
+    "stager": "an unknown archive-sync, running as its own unknown account, exports the whole inventory "
+              "and uploads it twice to archive.example.test (one stager step)",
+    "drop": "warehouse-helper uploads once to a second site, drop.example.test (one drop step)",
+    "compromise": "warehouse-helper uploads to the archive and the drop site, archive-sync exports and "
+                  "uploads the inventory, and an unknown update-agent starts (one compromise step)",
 }
+# The step each step-based attack runs.
+ATTACK_STEPS = {"exfil": "helper", "burst": "bulk", "covered-burst": "bulk", "stager": "stager", "drop": "drop",
+                "compromise": "compromise"}
 # An attack keeps room in its run for the agent: the Executor's verification probes and one
 # reversal probe need up to 3 steps and about 30 events, and a complete review needs the whole run
-# within the 100-event tail.
-STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = STEP_BUDGET, 3, RETENTION, 12, 30
+# within the retained events. A compromise step emits the most events: 14.
+STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = STEP_BUDGET, 3, RETENTION, 14, 30
 # What to do about each error code the CLI can meet.
 HINTS = {
     "run_stale": "No active run (the lab restarted, or a reset is incomplete). Run: demo.py reset",
@@ -59,6 +68,10 @@ class Client:
     def fault(self, operation):
         return self.mutate("/operator/fault", {"run_id": self.run_id(), "operation": operation})
 
+    def traffic(self, enabled):
+        """Turn the ambient business traffic on or off (3.0.0); not run-bound."""
+        return self.mutate("/operator/traffic", {"enabled": enabled})
+
     def ready(self, timeout=60):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -87,22 +100,19 @@ class Client:
         return run, reason
 
     def attack(self, kind):
+        if kind not in ATTACKS:
+            raise ValueError("Unknown attack")
         run, reason = self.run_with_room(0 if kind == "tamper" else 1)
-        if kind == "exfil":
-            result = self.step("helper", run)
-        elif kind == "burst":
-            result = self.step("bulk", run)
-        elif kind == "covered-burst":
+        if kind == "covered-burst":
             try:
                 self.mutate("/operator/authorize", {"run_id": run})
             except Rejected as error:
                 if error.status != 409:  # 409: this run's change is already recorded
                     raise
-            result = self.step("bulk", run)
-        elif kind == "tamper":
+        if kind == "tamper":
             result = self.control("block_one_destination", run)
         else:
-            raise ValueError("Unknown attack")
+            result = self.step(ATTACK_STEPS[kind], run)
         if reason:
             result = {**result, "new_run": f"started a new run first: {reason}"}
         return {"attack": kind, "what": ATTACKS[kind], **result}
@@ -124,15 +134,31 @@ class Client:
         return {**run, "steps": steps}
 
 
+def console_link():
+    """The operator console's link for this lab boot (3.0.0). Its token rides in the URL fragment,
+    which a browser never sends, and the console rotates it whenever the coordinator restarts."""
+    import service
+
+    path = service.TOKEN_PATH.with_name("console-token")
+    if not path.exists():
+        raise SystemExit("The console has no token yet: start the lab first (docker compose up -d --wait)")
+    port = os.getenv("CONSOLE_PUBLIC_PORT", "8767")
+    return {"console": f"http://127.0.0.1:{port}/#token={path.read_text(encoding='utf-8').strip()}",
+            "note": "Open it in a browser on this computer. It works until the lab restarts; "
+                    "it carries the console's token, so don't share it."}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("ready", "reset", "health", "rules", "controls"):
+    for name in ("ready", "reset", "health", "rules", "controls", "components"):
         commands.add_parser(name)
+    traffic = commands.add_parser("traffic", help="turn the ambient business traffic on or off")
+    traffic.add_argument("state", choices=("on", "off"))
     events = commands.add_parser("events")
     events.add_argument("--limit", type=int, default=50)
     step = commands.add_parser("step")
-    step.add_argument("activity", choices=ACTIVITIES)
+    step.add_argument("activity", choices=tuple(ACTIVITIES))
     scenario = commands.add_parser("scenario")
     scenario.add_argument("name", choices=("normal", "suspicious", "benign_bulk", "verification_failure"))
     scenario.add_argument("--interval", type=float, default=0.2)
@@ -145,6 +171,7 @@ def main():
     attack.add_argument("kind", choices=tuple(ATTACKS))
     fault = commands.add_parser("fault")
     fault.add_argument("operation", choices=("arm_after_action", "clear"))
+    commands.add_parser("console", help="print this lab boot's link to the operator console")
     args = parser.parse_args()
     try:
         result = run(parser, args)
@@ -171,10 +198,14 @@ def run(parser, args):
         result = client.control(args.action)
     elif args.command == "fault":
         result = client.fault(args.operation)
+    elif args.command == "traffic":
+        result = client.traffic(args.state == "on")
     elif args.command == "events":
         result = client.read(f"/events?limit={args.limit}")
-    elif args.command in ("health", "rules", "controls"):
+    elif args.command in ("health", "rules", "controls", "components"):
         result = client.read("/" + args.command)
+    elif args.command == "console":
+        result = console_link()
     else:
         result = getattr(client, args.command)()
     return result

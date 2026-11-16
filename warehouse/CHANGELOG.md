@@ -3,7 +3,44 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
-## warehouse-v2.2.0 (2026-11-14, to be tagged)
+## warehouse-v3.0.0 (2026-11-16)
+
+API version 3.0.0, a MAJOR release: `/ready`'s `peers` gains services. The lab becomes a living
+system: business traffic runs by itself, and three new attacks give each containment a case where
+it is the right answer. `/ready` reports `"contract_version": "3.0.0"`.
+
+- **Added** three services from the same image: `workstation-08` (order-intake lane B, and a
+  legitimate label sync that runs as `svc-warehouse-helper`), `inventory` (the stock database) and
+  `reporting` (periodic reports uploaded to the archive). **Breaking:** `/ready.peers` lists all six
+  peers, and `/health.healthy` also needs lane B.
+- **Added** a run at boot: the coordinator starts one by itself once every peer answers.
+- **Added** ambient business traffic, on at boot unless `TRAFFIC=off`, one tick every
+  `TRAFFIC_INTERVAL` seconds (default 3): an order on each lane with stock reserved for each
+  accepted one, a label sync every 2nd tick, a reconciliation upload every 3rd and a report every
+  5th. The controls shape it. It is metered on the new **`GET /components`** only and never adds
+  events, steps, `/health` counts or itemized orders: a modeling simplification.
+- **Added** `POST /operator/traffic {"enabled"}`: not run-bound, no event.
+- **Added** the step activities `stager` (an unknown `archive-sync` exports the stock table and
+  uploads it twice to the archive), `drop` (`warehouse-helper` uploads to `drop.example.test`) and
+  `compromise` (both, plus an unknown `update-agent`).
+- **Added** event variants: `db_query` from `inventory`; `process_start.detail.account` on every
+  process start; uploads to and receipts at `drop.example.test`; `destination_received.destination`.
+- **Changed** the account state: the coordinator holds it and propagates `disable_account` and
+  `enable_account` to both stations, so a disable also refuses label sync.
+- **Changed** a run's capacity: 120 steps and 240 itemized orders, up from 60 and 120.
+- **Added** the operator console on `127.0.0.1:8767` (`LAB_CONSOLE_PORT` where 8767 is taken),
+  outside the contract: status, every attack and scenario, the traffic switch, the fault, and a
+  journal of what it triggered. It checks Host and Origin, needs a per-boot token that
+  `demo.py console` prints in a link, and loads nothing external.
+- **Added** `demo.py` commands `attack stager|drop|compromise`, `traffic on|off`, `components` and
+  `console`.
+- **Added** `verify.py` groups for the boot run, the new activities and which control stops each,
+  the ambient traffic against an exact model of its schedule, and the console. It keeps the traffic
+  off while it checks and restores it after.
+- **Changed** every contract example to a live 3.0.0 capture, and added examples for the new routes
+  and activities; `errors.json` gains six cases.
+
+## warehouse-v2.2.0 (2026-11-14)
 
 API version 2.2.0, a MINOR release: no existing response changes its key set. It lets the agent
 bring the lab back to normal without `demo.py reset`. `/ready` reports
@@ -113,8 +150,8 @@ agent repository.
   for agent developers moved to the agent repository's
   `docs/warehouse-integration.md`.
 - **Added CI** on a self-hosted runner only: `warehouse.yml`, with a Docker job
-  and a no-Docker job, plus the repository's billing guard. See
-  [CI_SETUP.md](../CI_SETUP.md).
+  and a no-Docker job, plus the repository's billing guard (removed with all
+  CI on 2026-11-15).
 - The repository root holds the shared `LICENSE` (MIT), `.gitignore` and
   `.gitattributes`, which gives every checkout LF line endings.
 

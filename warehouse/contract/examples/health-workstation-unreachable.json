@@ -1,0 +1,18 @@
+{
+  "run_id": "ae11105bf255c117a0e0f006",
+  "healthy": false,
+  "order_service": {
+    "available": true,
+    "processed_orders": 2
+  },
+  "workstation": {
+    "healthy": false,
+    "connected": false,
+    "run_id": null
+  },
+  "telemetry": {
+    "healthy": true,
+    "retained_events": 6,
+    "dropped_events": 0
+  }
+}

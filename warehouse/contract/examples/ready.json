@@ -1,11 +1,14 @@
 {
   "ready": true,
   "service": "orders",
-  "run_id": "156603ee96feb1486705fd2f",
-  "contract_version": "2.2.0",
+  "run_id": "d17d70c7be54048772a0dfbf",
+  "contract_version": "3.0.0",
   "peers": {
-    "workstation": "156603ee96feb1486705fd2f",
-    "gateway": "156603ee96feb1486705fd2f",
-    "external": "156603ee96feb1486705fd2f"
+    "workstation": "d17d70c7be54048772a0dfbf",
+    "workstation-08": "d17d70c7be54048772a0dfbf",
+    "gateway": "d17d70c7be54048772a0dfbf",
+    "external": "d17d70c7be54048772a0dfbf",
+    "inventory": "d17d70c7be54048772a0dfbf",
+    "reporting": "d17d70c7be54048772a0dfbf"
   }
 }

@@ -1,20 +1,20 @@
 {
-  "run_id": "a917a60b6507c0d858038814",
+  "run_id": "38920c4a4cfeb994819b4116",
   "healthy": false,
   "order_service": {
     "available": true,
-    "processed_orders": 6
+    "processed_orders": 2
   },
   "workstation": {
-    "run_id": "a917a60b6507c0d858038814",
+    "run_id": "38920c4a4cfeb994819b4116",
     "source_asset": "workstation-07",
     "healthy": false,
     "connected": false,
-    "completed_steps": 5
+    "completed_steps": 1
   },
   "telemetry": {
     "healthy": true,
-    "retained_events": 36,
+    "retained_events": 5,
     "dropped_events": 0
   }
 }

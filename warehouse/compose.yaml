@@ -19,18 +19,38 @@ services:
     <<: *common
     environment:
       ROLE: orders
+      # Ambient business traffic (3.0.0): on at boot unless TRAFFIC=off, one tick every
+      # TRAFFIC_INTERVAL seconds (1-60).
+      TRAFFIC: ${TRAFFIC:-on}
+      TRAFFIC_INTERVAL: ${TRAFFIC_INTERVAL:-3}
+      # The console's host port, which its Host and Origin checks expect (3.0.0).
+      CONSOLE_PUBLIC_PORT: ${LAB_CONSOLE_PORT:-8767}
       WORKSTATION_URL: http://workstation:8000
+      WORKSTATION_08_URL: http://workstation-08:8000
       GATEWAY_URL: http://gateway:8000
       EXTERNAL_URL: http://external:8000
+      INVENTORY_URL: http://inventory:8000
+      REPORTING_URL: http://reporting:8000
     volumes: [runtime:/state]
     networks: [operations, delivery, host_access]
-    ports: ["127.0.0.1:8765:8000", "127.0.0.1:8766:8001"]
+    # Read API, control API and (3.0.0) the operator console, each on loopback only. The console's
+    # host port is 8767 unless LAB_CONSOLE_PORT names another, for a computer where 8767 is taken.
+    ports: ["127.0.0.1:8765:8000", "127.0.0.1:8766:8001", "127.0.0.1:${LAB_CONSOLE_PORT:-8767}:8002"]
   workstation:
     <<: *common
     environment:
       ROLE: workstation
       ORDERS_URL: http://orders:8000
       GATEWAY_URL: http://gateway:8000
+      INVENTORY_URL: http://inventory:8000
+    volumes: [runtime:/state:ro]
+    networks: [operations]
+  workstation-08:
+    <<: *common
+    environment:
+      ROLE: workstation-08
+      ORDERS_URL: http://orders:8000
+      INVENTORY_URL: http://inventory:8000
     volumes: [runtime:/state:ro]
     networks: [operations]
   gateway:
@@ -45,8 +65,25 @@ services:
     <<: *common
     environment:
       ROLE: external
+      ORDERS_URL: http://orders:8000
     volumes: [runtime:/state:ro]
     networks: [delivery]
+  inventory:
+    <<: *common
+    environment:
+      ROLE: inventory
+      ORDERS_URL: http://orders:8000
+    volumes: [runtime:/state:ro]
+    networks: [operations]
+  reporting:
+    <<: *common
+    environment:
+      ROLE: reporting
+      ORDERS_URL: http://orders:8000
+      GATEWAY_URL: http://gateway:8000
+      INVENTORY_URL: http://inventory:8000
+    volumes: [runtime:/state:ro]
+    networks: [operations]
 networks:
   host_access: {}
   operations:

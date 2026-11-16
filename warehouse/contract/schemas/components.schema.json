@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:warehouse:v3:components",
+  "title": "GET /components, 200 response (3.0.0)",
+  "description": "The ambient business traffic's state and each component's counters for the current run. Every counter counts ambient work only, never a step, and starts at 0 with each run. The coordinator joins every peer's own counters and answers only while all of them are on its run. It never reports fault, scenario or operator state.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "traffic", "components"],
+  "properties": {
+    "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+    "traffic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "interval_seconds", "ticks"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "interval_seconds": {"type": "integer", "minimum": 1, "maximum": 60},
+        "ticks": {"$ref": "#/$defs/count"}
+      }
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workstation-07", "backup-station-01", "workstation-08", "order-service", "inventory",
+                   "reporting", "gateway", "archive.example.test", "drop.example.test"],
+      "properties": {
+        "workstation-07": {"$ref": "#/$defs/counters", "required": ["orders", "reconciliations", "stopped"],
+                           "propertyNames": {"enum": ["orders", "reconciliations", "stopped"]}},
+        "backup-station-01": {"$ref": "#/$defs/counters", "required": ["orders"],
+                              "propertyNames": {"enum": ["orders"]}},
+        "workstation-08": {"$ref": "#/$defs/counters", "required": ["orders", "label_syncs", "label_syncs_denied"],
+                           "propertyNames": {"enum": ["orders", "label_syncs", "label_syncs_denied"]}},
+        "order-service": {"$ref": "#/$defs/counters", "required": ["accepted", "failed"],
+                          "propertyNames": {"enum": ["accepted", "failed"]}},
+        "inventory": {"$ref": "#/$defs/counters", "required": ["reservations", "reads"],
+                      "propertyNames": {"enum": ["reservations", "reads"]}},
+        "reporting": {"$ref": "#/$defs/counters", "required": ["reports", "uploads", "uploads_denied"],
+                      "propertyNames": {"enum": ["reports", "uploads", "uploads_denied"]}},
+        "gateway": {"$ref": "#/$defs/counters", "required": ["forwarded", "denied"],
+                    "propertyNames": {"enum": ["forwarded", "denied"]}},
+        "archive.example.test": {"$ref": "#/$defs/counters", "required": ["received"],
+                                 "propertyNames": {"enum": ["received"]}},
+        "drop.example.test": {"$ref": "#/$defs/counters", "required": ["received"],
+                              "propertyNames": {"enum": ["received"]}}
+      }
+    }
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "counters": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/count"}
+    }
+  }
+}

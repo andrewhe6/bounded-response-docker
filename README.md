@@ -9,7 +9,7 @@ repository and uses each app only through its contract and configuration.
 
 | Folder | App | Status | Release tags |
 | --- | --- | --- | --- |
-| [warehouse/](warehouse/README.md) | A small warehouse order workflow: the lab the agent's first release works against | Ready to use | `warehouse-v*` |
+| [warehouse/](warehouse/README.md) | A warehouse order workflow that runs by itself: seven services, ambient business traffic, attacks to trigger and an operator console. The lab the agent works against | Ready to use | `warehouse-v*` |
 | [orders/](orders/README.md) | An order platform with a database, workers and a partner integration (stretch) | Skeleton only: PostgreSQL and a stub API | `orders-v*` |
 
 ## Quick start
@@ -27,21 +27,28 @@ docker compose exec -T orders python verify.py
 ## How the repository is organized
 
 - **Each app folder is self-contained.** It has its own Compose project, image,
-  contract, `CHANGELOG.md`, release tags and CI workflow. The apps share no
-  code, and their host ports never overlap, so either app could later move to
-  its own repository.
-- **Shared at the root:** [LICENSE](LICENSE), the git settings, the CI setup
-  guide, the billing guard in `tests/`, and the workflows in
-  `.github/workflows/`.
+  contract, `CHANGELOG.md` and release tags. The apps share no code, and their
+  host ports never overlap, so either app could later move to its own
+  repository.
+- **Shared at the root:** [LICENSE](LICENSE), the git settings and the
+  repository checks in `tests/`.
 - **Releases are tagged per app**, such as `warehouse-v1.0.0` and
   `orders-v1.0.0`.
 
-## CI
+## Checks
 
-CI runs only on a self-hosted runner, never on a GitHub-hosted one, so it costs
-nothing; [CI_SETUP.md](CI_SETUP.md) explains the setup. The `repo.yml` workflow
-runs the billing guard on every push, and each app's workflow runs when its
-folder changes.
+There is no CI: every GitHub Actions run failed on the account's billing, so
+the repository is checked locally before every commit. From the repository
+root:
+
+```powershell
+py -3.14 -B -m unittest discover -s tests -v
+```
+
+That checks that no workflow exists and that every published host port is
+loopback-only and belongs to one app. Each app's README gives its own checks;
+for the warehouse lab, that is `verify.py` in Docker, with `--local` and with
+`--in-process`.
 
 ## License
 

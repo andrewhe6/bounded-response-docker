@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v2:control",
+  "$id": "urn:bounded-response-docker:warehouse:v3:control",
   "title": "POST /control on the control listener",
   "description": "Validate a request body against #/$defs/request and a 200 body against #/$defs/response. Only the exact action/target pairs below exist: four since 2.0.0, six more since 2.1.0, and the repair restart_order_service since 2.2.0. A 200 reports the state before and after, and the range of events the control produced; it is not a verified outcome, and a request that leaves the state unchanged still returns 200 and emits control_changed. The 2.0.0 pairs report two gateway rules or two workstation states, as before; the 2.1.0 pairs report two /controls views; restart_order_service (2.2.0) reports two order-service states and answers 409 conflict while the service is running.",
   "$defs": {

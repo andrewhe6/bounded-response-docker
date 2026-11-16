@@ -20,5 +20,8 @@ The skeleton (P1.4). Nothing is released yet.
 - **Added** `scripts/new-secrets.ps1`. It creates the database password and the
   three management tokens in `$ORDERS_SECRETS_DIR`, outside the repository
   (P1.4d).
-- **Added CI**: `orders.yml`, on the self-hosted runner only (P1.4e). See
-  [CI_SETUP.md](../CI_SETUP.md).
+- **Added CI**: `orders.yml`, on the self-hosted runner only (P1.4e).
+- **Removed CI** (2026-11-15): every Actions run failed on the account's
+  billing. `orders.yml` and `CI_SETUP.md` are gone; the checks in the README
+  run locally, and the repository's `tests/test_host_ports.py` keeps the port
+  rule.

@@ -1,12 +1,12 @@
 {
-  "run_id": "62a9800817cb81799099efc4",
+  "run_id": "eea0aaa774ffab9ec773f185",
   "healthy": true,
   "order_service": {
     "available": true,
     "processed_orders": 4
   },
   "workstation": {
-    "run_id": "62a9800817cb81799099efc4",
+    "run_id": "eea0aaa774ffab9ec773f185",
     "source_asset": "workstation-07",
     "healthy": false,
     "connected": false,

@@ -1,7 +1,8 @@
 # The orders platform's Compose stack (P1.4c): PostgreSQL and the stub API.
 # Nothing is published on the host yet. When P3.3a adds the management listener,
 # it binds to 127.0.0.1 only, on a port P3.5 picks that is never 8000 (the
-# agent's dashboard), 8765 or 8766 (the warehouse lab). CI checks this rule.
+# agent's dashboard) or 8765-8767 (the warehouse lab). tests/test_host_ports.py
+# at the repository root checks this rule.
 name: orders-platform
 
 services:

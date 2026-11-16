@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v2:events",
+  "$id": "urn:bounded-response-docker:warehouse:v3:events",
   "title": "GET /events, 200 response",
   "description": "By default the newest `limit` retained events with a sequence greater than `after`, in ascending order: a tail, so events between `after` and the returned tail are omitted when truncated is true. With order=oldest (2.2.0) the oldest `limit` such events instead, so a reader can page forward with `after` until truncated is false. Every event's run_id equals the envelope's run_id, sequences are strictly increasing, and command always equals event_type; JSON Schema cannot express those cross-field rules, so consumers check them.",
   "type": "object",
@@ -30,10 +30,10 @@
         "event_id": {"type": "string", "pattern": "^evt-[0-9]{6,}$"},
         "run_id": {"$ref": "#/$defs/run_id"},
         "source_asset": {"enum": ["workstation-07", "workstation", "gateway", "external",
-                                  "order-service", "change-register", "backup-station-01"]},
+                                  "order-service", "change-register", "backup-station-01", "inventory"]},
         "event_type": {"enum": ["order_update", "network_connection", "process_start",
                                 "destination_received", "control_denial", "change_record",
-                                "health_condition", "control_changed"]},
+                                "health_condition", "control_changed", "db_query"]},
         "detail": {"type": "object"},
         "outcome": {"enum": ["observed", "denied", "failed"]},
         "timestamp": {
@@ -47,8 +47,9 @@
       "oneOf": [
         {"$ref": "#/$defs/order_update"},
         {"$ref": "#/$defs/order_connection"},
-        {"$ref": "#/$defs/archive_connection"},
+        {"$ref": "#/$defs/external_connection"},
         {"$ref": "#/$defs/process_start"},
+        {"$ref": "#/$defs/db_query"},
         {"$ref": "#/$defs/destination_received"},
         {"$ref": "#/$defs/control_denial"},
         {"$ref": "#/$defs/change_record"},
@@ -93,8 +94,8 @@
         }
       }
     },
-    "archive_connection": {
-      "description": "One archive request through the gateway, naming the workstation process that sent it: warehouse-helper, or inventory-reconciler (2.1.0). connection is 'completed' exactly when outcome is 'observed'; otherwise it repeats the outcome. A destination block denies both processes; a flow restriction denies only warehouse-helper.",
+    "external_connection": {
+      "description": "One request through the gateway to an external destination, naming the workstation process that sent it. archive.example.test receives requests from warehouse-helper, inventory-reconciler and (3.0.0) archive-sync; drop.example.test (3.0.0) receives requests from warehouse-helper. connection is 'completed' exactly when outcome is 'observed'; otherwise it repeats the outcome. A destination block denies every archive request; a flow restriction denies only warehouse-helper's archive requests; neither touches the drop site.",
       "properties": {
         "event_type": {"const": "network_connection"},
         "command": {"const": "network_connection"},
@@ -105,15 +106,19 @@
           "additionalProperties": false,
           "required": ["destination", "process", "connection"],
           "properties": {
-            "destination": {"const": "archive.example.test"},
-            "process": {"enum": ["warehouse-helper", "inventory-reconciler"]},
+            "destination": {"enum": ["archive.example.test", "drop.example.test"]},
+            "process": {"enum": ["warehouse-helper", "inventory-reconciler", "archive-sync"]},
             "connection": {"enum": ["completed", "denied", "failed"]}
-          }
+          },
+          "oneOf": [
+            {"properties": {"destination": {"const": "archive.example.test"}}},
+            {"properties": {"destination": {"const": "drop.example.test"}, "process": {"const": "warehouse-helper"}}}
+          ]
         }
       }
     },
     "process_start": {
-      "description": "Modeled start of a workstation process; application evidence, not kernel telemetry. warehouse-helper has unknown approval; inventory-reconciler (2.1.0, the 'reconcile' activity) is approved.",
+      "description": "Modeled start of a workstation process; application evidence, not kernel telemetry. Each names the account it runs as (3.0.0): warehouse-helper (unknown approval, svc-warehouse-helper), inventory-reconciler (approved, svc-reconciler), archive-sync (unknown, svc-archive-sync, 3.0.0) and update-agent (unknown, svc-update, 3.0.0).",
       "properties": {
         "event_type": {"const": "process_start"},
         "command": {"const": "process_start"},
@@ -122,21 +127,50 @@
         "detail": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["process", "approved_status", "modeled"],
+          "required": ["process", "approved_status", "account", "modeled"],
           "properties": {
-            "process": {"enum": ["warehouse-helper", "inventory-reconciler"]},
+            "process": {"enum": ["warehouse-helper", "inventory-reconciler", "archive-sync", "update-agent"]},
             "approved_status": {"enum": ["unknown", "approved"]},
+            "account": {"enum": ["svc-warehouse-helper", "svc-reconciler", "svc-archive-sync", "svc-update"]},
             "modeled": {"const": true}
           },
           "oneOf": [
-            {"properties": {"process": {"const": "warehouse-helper"}, "approved_status": {"const": "unknown"}}},
-            {"properties": {"process": {"const": "inventory-reconciler"}, "approved_status": {"const": "approved"}}}
+            {"properties": {"process": {"const": "warehouse-helper"}, "approved_status": {"const": "unknown"},
+                            "account": {"const": "svc-warehouse-helper"}}},
+            {"properties": {"process": {"const": "inventory-reconciler"}, "approved_status": {"const": "approved"},
+                            "account": {"const": "svc-reconciler"}}},
+            {"properties": {"process": {"const": "archive-sync"}, "approved_status": {"const": "unknown"},
+                            "account": {"const": "svc-archive-sync"}}},
+            {"properties": {"process": {"const": "update-agent"}, "approved_status": {"const": "unknown"},
+                            "account": {"const": "svc-update"}}}
           ]
         }
       }
     },
+    "db_query": {
+      "description": "The inventory recorded a query against its stock table (3.0.0). archive-sync's bulk export of the whole table, from workstation-07, is the only itemized variant; ambient stock reads are counted on /components.",
+      "properties": {
+        "event_type": {"const": "db_query"},
+        "command": {"const": "db_query"},
+        "source_asset": {"const": "inventory"},
+        "outcome": {"const": "observed"},
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["process", "account", "host", "table", "rows", "query"],
+          "properties": {
+            "process": {"const": "archive-sync"},
+            "account": {"const": "svc-archive-sync"},
+            "host": {"const": "workstation-07"},
+            "table": {"const": "stock"},
+            "rows": {"type": "integer", "minimum": 1},
+            "query": {"const": "bulk_export"}
+          }
+        }
+      }
+    },
     "destination_received": {
-      "description": "The external receiver recorded a delivery. request_number counts receipts in the run.",
+      "description": "The external receiver recorded an itemized delivery. request_number counts itemized receipts in the run across both destinations; destination (3.0.0) names the one that received it.",
       "properties": {
         "event_type": {"const": "destination_received"},
         "command": {"const": "destination_received"},
@@ -145,13 +179,14 @@
         "detail": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["request_number"],
-          "properties": {"request_number": {"type": "integer", "minimum": 1}}
+          "required": ["request_number", "destination"],
+          "properties": {"request_number": {"type": "integer", "minimum": 1},
+                         "destination": {"enum": ["archive.example.test", "drop.example.test"]}}
         }
       }
     },
     "control_denial": {
-      "description": "A control refused workstation activity: 'workstation isolated' when an isolated workstation-07 refuses its part of a step, or 'account disabled' (2.1.0) when a helper or bulk step cannot run warehouse-helper because svc-warehouse-helper is disabled.",
+      "description": "A control refused workstation activity: 'workstation isolated' when an isolated workstation-07 refuses its part of a step, or 'account disabled' when a step cannot start warehouse-helper because svc-warehouse-helper is disabled.",
       "properties": {
         "event_type": {"const": "control_denial"},
         "command": {"const": "control_denial"},

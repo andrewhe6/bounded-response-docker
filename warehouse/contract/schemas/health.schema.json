@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bounded-response-docker:warehouse:v2:health",
+  "$id": "urn:bounded-response-docker:warehouse:v3:health",
   "title": "GET /health, 200 response",
-  "description": "Aggregate mission health. healthy is true only when the run is active, no order fault is active, the workstation service is on the same run, and the active order-intake station can submit: workstation-07 while it is connected, or backup-station-01 after activate_backup (2.1.0; before 2.1.0 the intake was always workstation-07, so healthy needed a connected workstation). workstation describes workstation-07 itself. When the coordinator cannot reach the workstation, workstation takes the three-field unreachable form and healthy is false.",
+  "description": "Aggregate mission health. healthy is true only when the run is active, no order fault is active, the workstation service is on the same run, lane A's active station can submit (workstation-07 while it is connected, or backup-station-01 after activate_backup), and lane B can submit (workstation-08 on the run, 3.0.0). workstation describes workstation-07 itself. When the coordinator cannot reach the workstation, workstation takes the three-field unreachable form and healthy is false. processed_orders counts itemized orders from steps only; ambient orders are counted on /components.",
   "type": "object",
   "additionalProperties": false,
   "required": ["run_id", "healthy", "order_service", "workstation", "telemetry"],
@@ -15,7 +15,7 @@
       "required": ["available", "processed_orders"],
       "properties": {
         "available": {"type": "boolean"},
-        "processed_orders": {"type": "integer", "minimum": 0, "maximum": 120}
+        "processed_orders": {"type": "integer", "minimum": 0, "maximum": 240}
       }
     },
     "workstation": {
@@ -51,7 +51,7 @@
         "source_asset": {"const": "workstation-07"},
         "healthy": {"type": "boolean"},
         "connected": {"type": "boolean"},
-        "completed_steps": {"type": "integer", "minimum": 0, "maximum": 60}
+        "completed_steps": {"type": "integer", "minimum": 0, "maximum": 120}
       }
     },
     "workstation_unreachable": {

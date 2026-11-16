@@ -58,7 +58,8 @@ dropped. P3.5 hardens the rest, PostgreSQL included.
 
 **Host ports.** None yet. When P3.3a publishes the management listener, it binds
 to `127.0.0.1` only, on a port P3.5 picks. It never uses 8000 (the agent's
-dashboard), 8765 or 8766 (the warehouse lab), and CI enforces that.
+dashboard) or 8765–8767 (the warehouse lab); the repository's
+`tests/test_host_ports.py` enforces that.
 
 ## Secrets
 
@@ -83,8 +84,7 @@ base64url-encoded. The project keeps each app's secrets in its own folder under
 ## Tests and lint
 
 Lint ([ruff](https://docs.astral.sh/ruff/)) and the unit tests run in the image's
-`test` stage, never in the runtime image. Run them the way CI does, with
-networking off:
+`test` stage, never in the runtime image. Run them with networking off:
 
 ```powershell
 docker build --target test -t orders-test .
@@ -118,15 +118,12 @@ docker run --rm --network none orders-test
 offer: the P0.5 draft, at contract version `0.1.0` until `orders-v1.0.0`
 publishes `1.0.0`.
 
-## CI
+## Local checks
 
-[`orders.yml`](../.github/workflows/orders.yml) runs when this folder changes,
-on the repository's self-hosted runner only. The `checks` job builds the test
-stage and runs ruff and the unit tests with networking off. The `stack` job
-creates throwaway secrets, then runs `compose config`, checks the published
-ports, and runs `build`, `up --wait` and a health check. It ends with
-`down --volumes`. It uses its own Compose project, `orders-ci`, so it never
-touches a stack you started by hand. See [CI_SETUP.md](../CI_SETUP.md).
+There is no CI. Before a commit that changes this folder, run the tests and lint
+above, then `docker compose config --quiet`, `docker compose up -d --wait` and
+the health check, and finish with `docker compose down --volumes`. The
+repository root's `tests/` checks the published ports.
 
 ## Layout
 

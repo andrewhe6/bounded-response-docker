@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -15,17 +16,30 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 DESTINATION = "archive.example.test"
+DROP = "drop.example.test"  # 3.0.0: a second external destination
 ASSET = "workstation-07"
+LANE_B = "workstation-08"  # 3.0.0: order-intake lane B, and label sync
 # One flow through the gateway: the helper process on the workstation to the archive.
 FLOW = ASSET + "/warehouse-helper>" + DESTINATION
 ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "2.2.0"
-# A run's capacity (2.2.0): retained events, steps, and orders the service accepts.
-RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 60, 120
+CONTRACT_VERSION = "3.0.0"
+# A run's capacity (3.0.0): retained events, steps, and itemized orders the service accepts.
+RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 120, 240
+# The coordinator's peers (3.0.0 adds workstation-08, inventory and reporting).
+PEERS = ("workstation", "workstation-08", "gateway", "external", "inventory", "reporting")
 ORDER_SERVICE = "order-service"
+# 3.0.0: the ambient schedule (traffic.py), from a run's first tick. Every tick sends one order on
+# each lane; every 2nd runs a label sync on workstation-08, every 3rd a reconciliation upload from
+# workstation-07, and every 5th a report from reporting.
+LABEL_SYNC_EVERY, RECONCILE_EVERY, REPORT_EVERY = 2, 3, 5
+# The ambient uploaders, which the gateway meters on /components and never logs.
+UPLOADERS = ("inventory-reconciler", "report-uploader")
+# GET /components (3.0.0) lists these components, in this order, joined from these services.
+COMPONENTS = (ASSET, BACKUP, LANE_B, ORDER_SERVICE, "inventory", "reporting", "gateway", DESTINATION, DROP)
+METERED = ("workstation", "workstation-08", "inventory", "reporting", "gateway", "external")
 # /control pairs: action -> (peer that applies it, exact target). The first four report the
 # peer's own state as before/after; the others report two /controls views (contract 2.1.0).
 CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
@@ -34,8 +48,9 @@ CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
             "reconnect_workstation": ("workstation", ASSET),
             "restrict_network_flow": ("gateway", FLOW),
             "allow_network_flow": ("gateway", FLOW),
-            "disable_account": ("workstation", ACCOUNT),
-            "enable_account": ("workstation", ACCOUNT),
+            # 3.0.0: the coordinator holds the account state and propagates it to both stations.
+            "disable_account": ("orders", ACCOUNT),
+            "enable_account": ("orders", ACCOUNT),
             "activate_backup": ("workstation", INTAKE),
             "restore_primary": ("workstation", INTAKE),
             # 2.2.0: a repair, not a containment. It restarts a failed order service and has no
@@ -46,10 +61,25 @@ PEER_STATE_CONTROLS = ("block_one_destination", "unblock_one_destination",
 # An armed fault fires on the first of these (never on activate_backup).
 FORWARD_CONTROLS = ("block_one_destination", "isolate_workstation", "restrict_network_flow",
                     "disable_account")
-ACTIVITIES = ("orders", "helper", "bulk", "reconcile")
+# The modeled workstation-07 processes: (approved_status, account). Every process_start names its
+# account (3.0.0); archive-sync and update-agent are new in 3.0.0.
+PROCESSES = {"warehouse-helper": ("unknown", ACCOUNT), "inventory-reconciler": ("approved", "svc-reconciler"),
+             "archive-sync": ("unknown", "svc-archive-sync"), "update-agent": ("unknown", "svc-update")}
+# What each step activity runs on workstation-07 after the step's two orders: each process in
+# order, with the destinations of the requests it sends. stager, drop and compromise are 3.0.0's.
+ACTIVITIES = {"orders": (),
+              "helper": (("warehouse-helper", (DESTINATION,)),),
+              "bulk": (("warehouse-helper", (DESTINATION,) * 3),),
+              "reconcile": (("inventory-reconciler", (DESTINATION,)),),
+              "stager": (("archive-sync", (DESTINATION,) * 2),),
+              "drop": (("warehouse-helper", (DROP,)),),
+              "compromise": (("warehouse-helper", (DESTINATION, DROP)), ("archive-sync", (DESTINATION,)),
+                             ("update-agent", ()))}
+# Which processes may send to each destination through the gateway.
+SENDERS = {DESTINATION: ("warehouse-helper", "inventory-reconciler", "archive-sync"), DROP: ("warehouse-helper",)}
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
-URLS = {name: os.getenv(name.upper() + "_URL", "http://" + name + ":8000")
-        for name in ("orders", "workstation", "gateway", "external")}
+URLS = {name: os.getenv(name.upper().replace("-", "_") + "_URL", "http://" + name + ":8000")
+        for name in ("orders", *PEERS)}
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -106,19 +136,34 @@ class Lab:
     def __init__(self, role):
         self.role = role
         self.lock = threading.RLock()
-        # Serialize operator mutations, but let worker callbacks collect events/orders.
-        self.mutations = threading.Lock()
+        # Serialize operator mutations and ambient ticks, but let worker callbacks collect
+        # events/orders. Reentrant, so the console can hold it across one action's requests.
+        self.mutations = threading.RLock()
         self.run_id = None
         self.active = False
         self.events = deque(maxlen=RETENTION)
         self.sequence = self.dropped = self.processed = self.steps = self.received = 0
+        # The account state is the coordinator's (3.0.0); each station keeps the copy it was sent.
         self.connected = self.account_enabled = True
         self.backup = False  # order intake on backup-station-01 instead of workstation-07
         self.blocked = self.restricted = self.fault = self.armed = False
+        self.ambient = self.zero_counters()
         if role == "orders":
             TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
             TOKEN_PATH.write_text(secrets.token_urlsafe(32), encoding="utf-8")
             TOKEN_PATH.chmod(0o600)
+            import traffic
+            self.traffic = traffic.Traffic(self, *traffic.settings())
+
+    def zero_counters(self):
+        """This service's own /components counters (3.0.0), all zero: ambient work only."""
+        if self.role == "workstation":
+            return {ASSET: {"orders": 0, "reconciliations": 0, "stopped": 0}, BACKUP: {"orders": 0}}
+        if self.role == "gateway":
+            return {"gateway": {"forwarded": 0, "denied": 0}}
+        if self.role == "external":
+            return {DESTINATION: {"received": 0}, DROP: {"received": 0}}
+        return {ORDER_SERVICE: {"accepted": 0, "failed": 0}}
 
     def current(self, body):
         require(self.active and body.get("run_id") == self.run_id,
@@ -155,11 +200,16 @@ class Lab:
         except Rejected:
             worker = {"healthy": False, "connected": False, "run_id": None}
             intake = None
+        try:
+            lane_b = request(URLS["workstation-08"] + "/health")
+        except Rejected:
+            lane_b = {"healthy": False, "run_id": None}
         with self.lock:
-            # The active intake station must be able to submit: a connected workstation-07,
-            # or backup-station-01 after activate_backup (contract 2.1.0).
+            # Lane A's active station must be able to submit: a connected workstation-07, or
+            # backup-station-01 after activate_backup (contract 2.1.0). So must lane B (3.0.0).
             can_submit = intake == BACKUP or (intake == ASSET and worker["healthy"])
-            healthy = (self.active and not self.fault and can_submit
+            lane_b_up = lane_b["healthy"] is True and lane_b["run_id"] == self.run_id
+            healthy = (self.active and not self.fault and can_submit and lane_b_up
                        and worker["run_id"] == self.run_id)
             return {"run_id": self.run_id, "healthy": healthy,
                     "order_service": {"available": self.active and not self.fault,
@@ -183,23 +233,38 @@ class Lab:
         require(self.active, stale, 409, "run_stale")
         gateway = request(URLS["gateway"] + "/controls")
         worker = request(URLS["workstation"] + "/controls")
-        # Answer only while both peers are on this run; never mix runs in one view.
-        require(gateway["run_id"] == self.run_id == worker["run_id"], stale, 409, "run_stale")
+        lane_b = request(URLS["workstation-08"] + "/health")
+        # Answer only while the gateway and both stations are on this run; never mix runs in one view.
+        require(gateway["run_id"] == self.run_id == worker["run_id"] == lane_b["run_id"], stale, 409, "run_stale")
         return {"run_id": self.run_id, "destination": gateway["destination"], "flow": gateway["flow"],
-                "account": worker["account"], "workstation": worker["workstation"],
-                "order_intake": worker["order_intake"]}
+                "account": {"id": ACCOUNT, "enabled": self.account_enabled},
+                "workstation": worker["workstation"], "order_intake": worker["order_intake"]}
+
+    def components(self):
+        """GET /components (3.0.0): the traffic and every service's ambient counters, one run only."""
+        stale = "Run is stale or reset is incomplete"
+        require(self.active, stale, 409, "run_stale")
+        parts = [request(URLS[peer] + "/components") for peer in METERED]
+        with self.lock:
+            # Answer only while every metered service is on this run; never mix runs in one view.
+            require(all(part["run_id"] == self.run_id for part in parts), stale, 409, "run_stale")
+            joined = {name: counters for part in parts for name, counters in part.items() if name != "run_id"}
+            joined.update({name: dict(counters) for name, counters in self.ambient.items()})
+            return {"run_id": self.run_id, "traffic": self.traffic.view(),
+                    "components": {name: joined[name] for name in COMPONENTS}}
 
     def get(self, path, query, control=False):
         require(not control, "No read routes on control listener", 404)
         if path == "/controls" and self.role == "orders":
             return self.controls()
+        if path == "/components" and self.role == "orders":
+            return self.components()
         if path == "/ready":
             result = {"ready": True, "service": self.role, "run_id": self.run_id}
             if self.role == "orders":
                 result["contract_version"] = CONTRACT_VERSION
                 # Each peer's run ID exposes a restarted (inactive) peer that still answers.
-                result["peers"] = {peer: request(URLS[peer] + "/ready")["run_id"]
-                                   for peer in ("workstation", "gateway", "external")}
+                result["peers"] = {peer: request(URLS[peer] + "/ready")["run_id"] for peer in PEERS}
             return result
         if path == "/health" and self.role in {"orders", "workstation"}:
             return self.health()
@@ -208,6 +273,9 @@ class Lab:
         with self.lock:
             if path == "/controls" and self.role in {"gateway", "workstation"}:
                 return self.controls()
+            if path == "/components" and self.role in {"workstation", "gateway", "external"}:
+                # A peer's own ambient counters; the coordinator joins them (3.0.0).
+                return {"run_id": self.run_id, **{name: dict(c) for name, c in self.ambient.items()}}
             if path == "/rules" and self.role == "gateway":
                 return {"run_id": self.run_id, "destination": DESTINATION,
                         "blocked": self.blocked}
@@ -240,13 +308,33 @@ class Lab:
             self.events.clear()
             self.sequence = self.dropped = self.processed = self.steps = 0
             self.fault = self.armed = False
-        for peer in ("workstation", "gateway", "external"):
+            self.account_enabled = True
+            # Every /components counter restarts with the run; the traffic stays on or off.
+            self.ambient = self.zero_counters()
+            self.traffic.ticks = 0
+        for peer in PEERS:
             previous = request(URLS[peer] + "/ready")["run_id"]
             request(URLS[peer] + "/internal/reset", {
                 "run_id": self.run_id, "previous_run_id": previous}, True)
         with self.lock:
             self.active = True
             return {"run_id": self.run_id}
+
+    def first_run(self, pause=1.0):
+        """3.0.0: start a run as soon as every peer answers, unless the operator already did."""
+        while True:
+            try:
+                with self.mutations:
+                    if not self.active:
+                        self.reset()
+                return self.run_id
+            except Rejected:
+                time.sleep(pause)  # a peer isn't up yet, or restarted during the reset
+
+    def boot(self):
+        """The coordinator's boot (3.0.0): its first run, then the ambient traffic."""
+        self.first_run()
+        self.traffic.start()
 
     def operator(self, path, body):
         with self.mutations:
@@ -255,6 +343,11 @@ class Lab:
                 # Initial boot has a null run; later resets must name the current run.
                 require(body["run_id"] == self.run_id, "Run changed", 409, "run_changed")
                 return self.reset()
+            if path == "/operator/traffic":
+                # 3.0.0: not run-bound, and emits no event.
+                exact(body, ["enabled"])
+                require(type(body["enabled"]) is bool)
+                return self.traffic.switch(body["enabled"])
             self.current(body)
             if path == "/operator/step":
                 exact(body, ["run_id", "activity"])
@@ -306,6 +399,25 @@ class Lab:
                         self.emit(ORDER_SERVICE, "health_condition", {"available": True})
                         return {"run_id": self.run_id, "before": before, "after": self.service_state(),
                                 "event_sequence": {"after": start, "last": self.sequence}}
+                if action in ("disable_account", "enable_account"):
+                    # 3.0.0: the coordinator's own state, propagated to both stations, which refuse
+                    # svc-warehouse-helper work while it is disabled.
+                    before = self.controls()
+                    enabled = action == "enable_account"
+                    for station in ("workstation", "workstation-08"):
+                        request(URLS[station] + "/internal/account", {"run_id": self.run_id, "enabled": enabled}, True)
+                    with self.lock:
+                        self.account_enabled = enabled
+                    after = self.controls()
+                    with self.lock:
+                        start = self.sequence
+                        self.emit("workstation", "control_changed", {"action": action, "target": target})
+                        if self.armed and action in FORWARD_CONTROLS:
+                            self.armed = False
+                            self.fault = True
+                            self.emit("order-service", "health_condition", {"available": False})
+                        return {"run_id": self.run_id, "before": before, "after": after,
+                                "event_sequence": {"after": start, "last": self.sequence}}
                 if action == "restore_primary":
                     # Intake can't return to an isolated workstation; nothing changes.
                     require(self.controls()["workstation"]["connected"], "Primary intake is isolated",
@@ -328,11 +440,47 @@ class Lab:
                             "event_sequence": {"after": start, "last": self.sequence}}
         raise Rejected(404, "Unknown control route")
 
+    def intake(self, body):
+        """The order service takes one ambient order from a lane's station (3.0.0): it is counted
+        on /components and never logged, and it never uses the run's itemized order budget."""
+        with self.lock:
+            self.current(body)
+            exact(body, ["run_id", "station"])
+            require(body["station"] in (ASSET, BACKUP, LANE_B))
+            accepted = not self.fault  # an active order fault fails every ambient order
+            self.ambient[ORDER_SERVICE]["accepted" if accepted else "failed"] += 1
+        if accepted:
+            # Stock is reserved for each accepted order, outside the coordinator's lock.
+            request(URLS["inventory"] + "/internal/reserve", {"run_id": body["run_id"]}, True)
+        return {"accepted": accepted}
+
+    def ambient_tick(self, body):
+        """workstation's share of one ambient tick (3.0.0), metered on /components only."""
+        exact(body, ["run_id", "tick"])
+        require(type(body["tick"]) is int and body["tick"] >= 1)
+        counters = self.ambient
+        if self.backup or self.connected:
+            # Lane A: one order from the active intake station.
+            station = BACKUP if self.backup else ASSET
+            counters[station]["orders"] += 1
+            request(URLS["orders"] + "/internal/intake", {"run_id": self.run_id, "station": station}, True)
+        else:
+            counters[ASSET]["stopped"] += 1  # isolated while intake is still on workstation-07
+        if body["tick"] % RECONCILE_EVERY == 0 and self.connected:
+            # The approved reconciler reads stock and uploads it to the archive.
+            request(URLS["inventory"] + "/internal/read", {"run_id": self.run_id}, True)
+            counters[ASSET]["reconciliations"] += 1
+            request(URLS["gateway"] + "/internal/upload", {"run_id": self.run_id, "process": "inventory-reconciler"},
+                    True)
+        return {"run_id": self.run_id}
+
     def post(self, path, body, control=False):
         if control:
             require(self.role == "orders", status=404)
             return self.operator(path, body)
         require(path.startswith("/internal/"), "Unknown route", 404)
+        if self.role == "orders" and path == "/internal/intake":
+            return self.intake(body)
         with self.lock:
             if path == "/internal/reset" and self.role != "orders":
                 exact(body, ["run_id", "previous_run_id"])
@@ -342,14 +490,17 @@ class Lab:
                 self.connected, self.blocked, self.restricted = True, False, False
                 self.account_enabled, self.backup = True, False
                 self.steps = self.received = 0
+                self.ambient = self.zero_counters()
                 return {"run_id": self.run_id}
             self.current(body)
             if self.role == "orders":
                 if path == "/internal/events":
                     exact(body, ["run_id", "source_asset", "event_type", "detail", "outcome"])
-                    require(body["source_asset"] in (ASSET, BACKUP, "gateway", "external"))
+                    require(body["source_asset"] in (ASSET, BACKUP, "gateway", "external", "inventory"))
                     require(body["event_type"] in ("process_start", "network_connection",
-                                                  "destination_received", "control_denial"))
+                                                  "destination_received", "control_denial", "db_query"))
+                    # 3.0.0: the inventory records only queries, and only it does.
+                    require((body["source_asset"] == "inventory") == (body["event_type"] == "db_query"))
                     require(type(body["detail"]) is dict and body["outcome"] in ("observed", "denied", "failed"))
                     return self.emit(body["source_asset"], body["event_type"], body["detail"], body["outcome"])
                 if path == "/internal/order":
@@ -363,13 +514,18 @@ class Lab:
                         "order_id": body["order_id"], "accepted": not self.fault}, outcome)
                     return {"accepted": not self.fault, "processed_orders": self.processed}
             if self.role == "workstation":
+                if path == "/internal/ambient":
+                    return self.ambient_tick(body)
+                if path == "/internal/account":
+                    # 3.0.0: the coordinator's account state, propagated here.
+                    exact(body, ["run_id", "enabled"])
+                    require(type(body["enabled"]) is bool)
+                    self.account_enabled = body["enabled"]
+                    return self.controls()
                 if path == "/internal/control":
                     exact(body, ["run_id", "action", "target"])
                     require(type(body["action"]) is str
                             and CONTROLS.get(body["action"]) == ("workstation", body["target"]))
-                    if body["action"] in ("disable_account", "enable_account"):
-                        self.account_enabled = body["action"] == "enable_account"
-                        return self.controls()
                     if body["action"] in ("activate_backup", "restore_primary"):
                         self.backup = body["action"] == "activate_backup"
                         return self.controls()
@@ -393,24 +549,45 @@ class Lab:
                         self.emit(station, "network_connection", {"destination": "order-service",
                                   "process": "fulfillment-client", "connection": "completed"})
                     replies = []
-                    if body["activity"] != "orders" and not self.connected:
-                        # Helper, bulk and reconcile activity still needs a connected workstation-07.
+                    processes = ACTIVITIES[body["activity"]]
+                    if processes and not self.connected:
+                        # Every activity beyond orders still needs a connected workstation-07.
                         self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
-                    elif body["activity"] in ("helper", "bulk") and not self.account_enabled:
-                        # The helper runs as the disabled account: it never starts and sends nothing.
-                        self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
-                    elif body["activity"] != "orders":
-                        # reconcile is the approved process; helper and bulk run the unknown one.
-                        approved = body["activity"] == "reconcile"
-                        process = "inventory-reconciler" if approved else "warehouse-helper"
-                        self.emit(ASSET, "process_start", {"process": process,
-                                  "approved_status": "approved" if approved else "unknown", "modeled": True})
-                        for _ in range(3 if body["activity"] == "bulk" else 1):
+                        processes = ()
+                    for process, destinations in processes:
+                        approved, account = PROCESSES[process]
+                        if account == ACCOUNT and not self.account_enabled:
+                            # The helper runs as the disabled account: it never starts and sends nothing.
+                            # Processes that run as other accounts are unaffected.
+                            self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
+                            continue
+                        self.emit(ASSET, "process_start", {"process": process, "approved_status": approved,
+                                                           "account": account, "modeled": True})
+                        if process == "archive-sync":
+                            # 3.0.0: it exports the whole stock table, and the inventory records the query.
+                            request(URLS["inventory"] + "/internal/export", {
+                                "run_id": self.run_id, "process": process, "account": account, "host": ASSET}, True)
+                        for destination in destinations:
                             result = request(URLS["gateway"] + "/internal/request", {
-                                "run_id": self.run_id, "destination": DESTINATION, "process": process}, True)
+                                "run_id": self.run_id, "destination": destination, "process": process}, True)
                             replies.append(result["outcome"])
                     return {"run_id": self.run_id, "orders_accepted": accepted, "requests": replies}
             if self.role == "gateway":
+                if path == "/internal/upload":
+                    # 3.0.0: one ambient upload to the archive, metered and never logged. The block
+                    # denies it; the flow restriction never matches it (warehouse-helper only).
+                    exact(body, ["run_id", "process"])
+                    require(body["process"] in UPLOADERS)
+                    if self.blocked:
+                        self.ambient["gateway"]["denied"] += 1
+                        return {"outcome": "denied"}
+                    self.ambient["gateway"]["forwarded"] += 1
+                    try:
+                        request(URLS["external"] + "/internal/deliver", {
+                            "run_id": self.run_id, "destination": DESTINATION}, True)
+                    except Rejected:
+                        return {"outcome": "failed"}
+                    return {"outcome": "observed"}
                 if path == "/internal/control":
                     exact(body, ["run_id", "action", "target"])
                     require(type(body["action"]) is str
@@ -422,25 +599,38 @@ class Lab:
                     return {"run_id": self.run_id, "destination": DESTINATION, "blocked": self.blocked}
                 if path == "/internal/request":
                     exact(body, ["run_id", "destination", "process"])
-                    require(body["destination"] == DESTINATION, "Unknown destination")
-                    require(body["process"] in ("warehouse-helper", "inventory-reconciler"))
-                    # A block denies every process; a flow restriction denies only the helper.
-                    denied = self.blocked or (self.restricted and body["process"] == "warehouse-helper")
+                    destination, process = body["destination"], body["process"]
+                    require(destination in SENDERS, "Unknown destination")
+                    require(process in SENDERS[destination])
+                    # A block denies every archive request; a flow restriction only the helper's.
+                    # Neither applies to the drop site (3.0.0).
+                    denied = destination == DESTINATION and (
+                        self.blocked or (self.restricted and process == "warehouse-helper"))
                     outcome = "denied" if denied else "observed"
                     if not denied:
                         try:
-                            request(URLS["external"] + "/internal/receive", {"run_id": self.run_id}, True)
+                            request(URLS["external"] + "/internal/receive", {
+                                "run_id": self.run_id, "destination": destination}, True)
                         except Rejected:
                             outcome = "failed"
                     self.emit("gateway", "network_connection", {
-                        "destination": DESTINATION, "process": body["process"],
+                        "destination": destination, "process": process,
                         "connection": "completed" if outcome == "observed" else outcome}, outcome)
                     return {"outcome": outcome}
+            if self.role == "external" and path == "/internal/deliver":
+                # 3.0.0: an ambient delivery, metered and never logged.
+                exact(body, ["run_id", "destination"])
+                require(body["destination"] in (DESTINATION, DROP), "Unknown destination")
+                self.ambient[body["destination"]]["received"] += 1
+                return {"received": self.ambient[body["destination"]]["received"]}
             if self.role == "external" and path == "/internal/receive":
-                exact(body, ["run_id"])
+                exact(body, ["run_id", "destination"])
+                require(body["destination"] in SENDERS, "Unknown destination")
                 self.received += 1
-                # Receipt is recorded by the receiver, not inferred from gateway state.
-                self.emit("external", "destination_received", {"request_number": self.received})
+                # Receipt is recorded by the receiver, not inferred from gateway state. The count
+                # covers both destinations; the event names the one that received it (3.0.0).
+                self.emit("external", "destination_received", {"request_number": self.received,
+                                                               "destination": body["destination"]})
                 return {"received": self.received}
         raise Rejected(404, "Unknown internal route")
 
@@ -487,17 +677,36 @@ def handler(lab, control=False):
     return Handler
 
 
+def make_service(role):
+    """The service object for a role: Lab for the version 2 roles, components.py for 3.0.0's."""
+    require(role in URLS)
+    if role in ("orders", "workstation", "gateway", "external"):
+        return Lab(role)
+    import components
+    return components.make(role)
+
+
 def main():
     role = os.environ["ROLE"]
-    require(role in URLS)
-    lab = Lab(role)
+    lab = make_service(role)
     address = os.getenv("BIND", "0.0.0.0")
     if role == "orders":
         control = ThreadingHTTPServer((address, int(os.getenv("CONTROL_PORT", "8001"))), handler(lab, True))
         threading.Thread(target=control.serve_forever, daemon=True).start()
+        # 3.0.0: the operator console, on its own listener and outside the API contract. Its Host
+        # and Origin checks expect the published port: CONSOLE_PUBLIC_PORT, else the listening one.
+        import console
+        port = os.getenv("CONSOLE_PORT", "8002")
+        panel = console.Console(lab, int(os.getenv("CONSOLE_PUBLIC_PORT") or port))
+        listener = ThreadingHTTPServer((address, int(port)), console.handler(panel))
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        # 3.0.0: a run of its own once every peer answers, then the ambient traffic.
+        threading.Thread(target=lab.boot, name="boot", daemon=True).start()
     server = ThreadingHTTPServer((address, int(os.getenv("PORT", "8000"))), handler(lab))
     server.serve_forever()
 
 
 if __name__ == "__main__":
-    main()
+    # Run as the importable module, so components.py and traffic.py share its classes and state.
+    import service
+    service.main()
