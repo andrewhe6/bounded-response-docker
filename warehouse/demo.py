@@ -14,11 +14,19 @@ ATTACKS = {
     "burst": "the same helper uploads three times in one step (one bulk step)",
     "covered-burst": "a bulk upload under a recorded, approved change: a benign lookalike",
     "tamper": "archive.example.test is blocked from the lab CLI, outside the agent (one control)",
+    "stager": "an unknown archive-sync, running as its own unknown account, exports the whole inventory "
+              "and uploads it twice to archive.example.test (one stager step)",
+    "drop": "warehouse-helper uploads once to a second site, drop.example.test (one drop step)",
+    "compromise": "warehouse-helper uploads to the archive and the drop site, archive-sync exports and "
+                  "uploads the inventory, and an unknown update-agent starts (one compromise step)",
 }
+# The step each step-based attack runs.
+ATTACK_STEPS = {"exfil": "helper", "burst": "bulk", "covered-burst": "bulk", "stager": "stager", "drop": "drop",
+                "compromise": "compromise"}
 # An attack keeps room in its run for the agent: the Executor's verification probes and one
 # reversal probe need up to 3 steps and about 30 events, and a complete review needs the whole run
-# within the 100-event tail.
-STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = STEP_BUDGET, 3, RETENTION, 12, 30
+# within the retained events. A compromise step emits the most events: 14.
+STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = STEP_BUDGET, 3, RETENTION, 14, 30
 # What to do about each error code the CLI can meet.
 HINTS = {
     "run_stale": "No active run (the lab restarted, or a reset is incomplete). Run: demo.py reset",
@@ -91,22 +99,19 @@ class Client:
         return run, reason
 
     def attack(self, kind):
+        if kind not in ATTACKS:
+            raise ValueError("Unknown attack")
         run, reason = self.run_with_room(0 if kind == "tamper" else 1)
-        if kind == "exfil":
-            result = self.step("helper", run)
-        elif kind == "burst":
-            result = self.step("bulk", run)
-        elif kind == "covered-burst":
+        if kind == "covered-burst":
             try:
                 self.mutate("/operator/authorize", {"run_id": run})
             except Rejected as error:
                 if error.status != 409:  # 409: this run's change is already recorded
                     raise
-            result = self.step("bulk", run)
-        elif kind == "tamper":
+        if kind == "tamper":
             result = self.control("block_one_destination", run)
         else:
-            raise ValueError("Unknown attack")
+            result = self.step(ATTACK_STEPS[kind], run)
         if reason:
             result = {**result, "new_run": f"started a new run first: {reason}"}
         return {"attack": kind, "what": ATTACKS[kind], **result}
@@ -138,7 +143,7 @@ def main():
     events = commands.add_parser("events")
     events.add_argument("--limit", type=int, default=50)
     step = commands.add_parser("step")
-    step.add_argument("activity", choices=ACTIVITIES)
+    step.add_argument("activity", choices=tuple(ACTIVITIES))
     scenario = commands.add_parser("scenario")
     scenario.add_argument("name", choices=("normal", "suspicious", "benign_bulk", "verification_failure"))
     scenario.add_argument("--interval", type=float, default=0.2)

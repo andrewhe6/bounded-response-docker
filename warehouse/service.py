@@ -61,7 +61,22 @@ PEER_STATE_CONTROLS = ("block_one_destination", "unblock_one_destination",
 # An armed fault fires on the first of these (never on activate_backup).
 FORWARD_CONTROLS = ("block_one_destination", "isolate_workstation", "restrict_network_flow",
                     "disable_account")
-ACTIVITIES = ("orders", "helper", "bulk", "reconcile")
+# The modeled workstation-07 processes: (approved_status, account). Every process_start names its
+# account (3.0.0); archive-sync and update-agent are new in 3.0.0.
+PROCESSES = {"warehouse-helper": ("unknown", ACCOUNT), "inventory-reconciler": ("approved", "svc-reconciler"),
+             "archive-sync": ("unknown", "svc-archive-sync"), "update-agent": ("unknown", "svc-update")}
+# What each step activity runs on workstation-07 after the step's two orders: each process in
+# order, with the destinations of the requests it sends. stager, drop and compromise are 3.0.0's.
+ACTIVITIES = {"orders": (),
+              "helper": (("warehouse-helper", (DESTINATION,)),),
+              "bulk": (("warehouse-helper", (DESTINATION,) * 3),),
+              "reconcile": (("inventory-reconciler", (DESTINATION,)),),
+              "stager": (("archive-sync", (DESTINATION,) * 2),),
+              "drop": (("warehouse-helper", (DROP,)),),
+              "compromise": (("warehouse-helper", (DESTINATION, DROP)), ("archive-sync", (DESTINATION,)),
+                             ("update-agent", ()))}
+# Which processes may send to each destination through the gateway.
+SENDERS = {DESTINATION: ("warehouse-helper", "inventory-reconciler", "archive-sync"), DROP: ("warehouse-helper",)}
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
 URLS = {name: os.getenv(name.upper().replace("-", "_") + "_URL", "http://" + name + ":8000")
         for name in ("orders", *PEERS)}
@@ -481,9 +496,11 @@ class Lab:
             if self.role == "orders":
                 if path == "/internal/events":
                     exact(body, ["run_id", "source_asset", "event_type", "detail", "outcome"])
-                    require(body["source_asset"] in (ASSET, BACKUP, "gateway", "external"))
+                    require(body["source_asset"] in (ASSET, BACKUP, "gateway", "external", "inventory"))
                     require(body["event_type"] in ("process_start", "network_connection",
-                                                  "destination_received", "control_denial"))
+                                                  "destination_received", "control_denial", "db_query"))
+                    # 3.0.0: the inventory records only queries, and only it does.
+                    require((body["source_asset"] == "inventory") == (body["event_type"] == "db_query"))
                     require(type(body["detail"]) is dict and body["outcome"] in ("observed", "denied", "failed"))
                     return self.emit(body["source_asset"], body["event_type"], body["detail"], body["outcome"])
                 if path == "/internal/order":
@@ -532,21 +549,27 @@ class Lab:
                         self.emit(station, "network_connection", {"destination": "order-service",
                                   "process": "fulfillment-client", "connection": "completed"})
                     replies = []
-                    if body["activity"] != "orders" and not self.connected:
-                        # Helper, bulk and reconcile activity still needs a connected workstation-07.
+                    processes = ACTIVITIES[body["activity"]]
+                    if processes and not self.connected:
+                        # Every activity beyond orders still needs a connected workstation-07.
                         self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
-                    elif body["activity"] in ("helper", "bulk") and not self.account_enabled:
-                        # The helper runs as the disabled account: it never starts and sends nothing.
-                        self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
-                    elif body["activity"] != "orders":
-                        # reconcile is the approved process; helper and bulk run the unknown one.
-                        approved = body["activity"] == "reconcile"
-                        process = "inventory-reconciler" if approved else "warehouse-helper"
-                        self.emit(ASSET, "process_start", {"process": process,
-                                  "approved_status": "approved" if approved else "unknown", "modeled": True})
-                        for _ in range(3 if body["activity"] == "bulk" else 1):
+                        processes = ()
+                    for process, destinations in processes:
+                        approved, account = PROCESSES[process]
+                        if account == ACCOUNT and not self.account_enabled:
+                            # The helper runs as the disabled account: it never starts and sends nothing.
+                            # Processes that run as other accounts are unaffected.
+                            self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
+                            continue
+                        self.emit(ASSET, "process_start", {"process": process, "approved_status": approved,
+                                                           "account": account, "modeled": True})
+                        if process == "archive-sync":
+                            # 3.0.0: it exports the whole stock table, and the inventory records the query.
+                            request(URLS["inventory"] + "/internal/export", {
+                                "run_id": self.run_id, "process": process, "account": account, "host": ASSET}, True)
+                        for destination in destinations:
                             result = request(URLS["gateway"] + "/internal/request", {
-                                "run_id": self.run_id, "destination": DESTINATION, "process": process}, True)
+                                "run_id": self.run_id, "destination": destination, "process": process}, True)
                             replies.append(result["outcome"])
                     return {"run_id": self.run_id, "orders_accepted": accepted, "requests": replies}
             if self.role == "gateway":
@@ -576,18 +599,22 @@ class Lab:
                     return {"run_id": self.run_id, "destination": DESTINATION, "blocked": self.blocked}
                 if path == "/internal/request":
                     exact(body, ["run_id", "destination", "process"])
-                    require(body["destination"] == DESTINATION, "Unknown destination")
-                    require(body["process"] in ("warehouse-helper", "inventory-reconciler"))
-                    # A block denies every process; a flow restriction denies only the helper.
-                    denied = self.blocked or (self.restricted and body["process"] == "warehouse-helper")
+                    destination, process = body["destination"], body["process"]
+                    require(destination in SENDERS, "Unknown destination")
+                    require(process in SENDERS[destination])
+                    # A block denies every archive request; a flow restriction only the helper's.
+                    # Neither applies to the drop site (3.0.0).
+                    denied = destination == DESTINATION and (
+                        self.blocked or (self.restricted and process == "warehouse-helper"))
                     outcome = "denied" if denied else "observed"
                     if not denied:
                         try:
-                            request(URLS["external"] + "/internal/receive", {"run_id": self.run_id}, True)
+                            request(URLS["external"] + "/internal/receive", {
+                                "run_id": self.run_id, "destination": destination}, True)
                         except Rejected:
                             outcome = "failed"
                     self.emit("gateway", "network_connection", {
-                        "destination": DESTINATION, "process": body["process"],
+                        "destination": destination, "process": process,
                         "connection": "completed" if outcome == "observed" else outcome}, outcome)
                     return {"outcome": outcome}
             if self.role == "external" and path == "/internal/deliver":
@@ -597,10 +624,13 @@ class Lab:
                 self.ambient[body["destination"]]["received"] += 1
                 return {"received": self.ambient[body["destination"]]["received"]}
             if self.role == "external" and path == "/internal/receive":
-                exact(body, ["run_id"])
+                exact(body, ["run_id", "destination"])
+                require(body["destination"] in SENDERS, "Unknown destination")
                 self.received += 1
-                # Receipt is recorded by the receiver, not inferred from gateway state.
-                self.emit("external", "destination_received", {"request_number": self.received})
+                # Receipt is recorded by the receiver, not inferred from gateway state. The count
+                # covers both destinations; the event names the one that received it (3.0.0).
+                self.emit("external", "destination_received", {"request_number": self.received,
+                                                               "destination": body["destination"]})
                 return {"received": self.received}
         raise Rejected(404, "Unknown internal route")
 

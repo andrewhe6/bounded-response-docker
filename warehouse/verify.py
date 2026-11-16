@@ -234,6 +234,7 @@ def verify_all(client, ready, exchange, tick):
     verify_flow_and_controls(client, rejected)
     verify_account_disable(client, rejected)
     verify_backup_intake(client, rejected)
+    verify_attacks(client)
     verify_traffic(client, rejected, tick)
 
     client.reset()
@@ -354,8 +355,8 @@ def verify_flow_and_controls(client, rejected):
     check(reconciled["requests"] == ["observed"] and reconciled["orders_accepted"] == 2,
           "Restriction stopped the approved process")
     check(any(e["event_type"] == "process_start" and e["detail"] == {
-        "process": "inventory-reconciler", "approved_status": "approved", "modeled": True} for e in events),
-        "Reconciler process evidence")
+        "process": "inventory-reconciler", "approved_status": "approved", "account": "svc-reconciler",
+        "modeled": True} for e in events), "Reconciler process evidence")
     check(any(e["source_asset"] == "gateway" and e["outcome"] == "observed"
               and e["detail"]["process"] == "inventory-reconciler" for e in events), "Reconciler request not named")
     check(sum(e["event_type"] == "destination_received" for e in events) == 1, "Reconciler receipt")
@@ -485,6 +486,93 @@ def verify_backup_intake(client, rejected):
     check(client.read("/health")["healthy"], "Reset left the fault or a control")
     print("PASS: backup intake keeps orders flowing while workstation-07 is isolated; restore is refused while "
           "isolated; the armed fault skips activate_backup; reset clears every 2.1 control")
+
+
+def trace(events):
+    """A step's events beyond its orders, in order, as short tuples."""
+    steps = []
+    for e in events:
+        detail = e["detail"]
+        if e["event_type"] == "process_start":
+            steps.append(("start", detail["process"], detail["approved_status"], detail["account"]))
+        elif e["event_type"] == "db_query":
+            steps.append(("query", detail["process"], detail["account"], detail["host"], detail["query"]))
+        elif e["event_type"] == "network_connection" and e["source_asset"] == "gateway":
+            steps.append(("request", detail["process"], detail["destination"], e["outcome"]))
+        elif e["event_type"] == "destination_received":
+            steps.append(("received", detail["destination"]))
+        elif e["event_type"] == "control_denial":
+            steps.append(("refused", detail["reason"]))
+    return steps
+
+
+def verify_attacks(client):
+    """Contract 3.0.0: the stager, drop and compromise activities, every process's account, and which
+    single control stops which part of each."""
+    from components import STOCK_ROWS
+    from service import DESTINATION, DROP
+
+    helper = ("start", "warehouse-helper", "unknown", "svc-warehouse-helper")
+    sync = ("start", "archive-sync", "unknown", "svc-archive-sync")
+    export = ("query", "archive-sync", "svc-archive-sync", "workstation-07", "bulk_export")
+
+    def sent(process, destination):
+        return [("received", destination), ("request", process, destination, "observed")]
+
+    run = client.reset()["run_id"]
+    expected = {
+        "stager": [sync, export, *sent("archive-sync", DESTINATION), *sent("archive-sync", DESTINATION)],
+        "drop": [helper, *sent("warehouse-helper", DROP)],
+        "compromise": [helper, *sent("warehouse-helper", DESTINATION), *sent("warehouse-helper", DROP),
+                       sync, export, *sent("archive-sync", DESTINATION),
+                       ("start", "update-agent", "unknown", "svc-update")]}
+    for activity, steps in expected.items():
+        result = client.step(activity)
+        events = produced(client, run, result)
+        check(result["orders_accepted"] == 2 and trace(events) == steps, f"{activity} events {trace(events)}")
+        check(len(result["requests"]) == len([s for s in steps if s[0] == "request"]), f"{activity} requests")
+        check(all(e["detail"]["rows"] == STOCK_ROWS and e["detail"]["table"] == "stock"
+                  for e in events if e["event_type"] == "db_query"), "Bulk export rows")
+    events = client.read("/events?limit=100")["events"]
+    received = [e["detail"]["request_number"] for e in events if e["event_type"] == "destination_received"]
+    check(received == list(range(1, len(received) + 1)), "Receipts not numbered across both destinations")
+    check(not any(word in json.dumps(events) for word in ("stager", "compromise", "attack", "exfil")),
+          "Evidence names an activity")
+    print("PASS: stager, drop and compromise emit their process starts with accounts, the inventory's bulk export "
+          "and their archive and drop-site requests; receipts name their destination")
+
+    # The narrowest single control that stops every request differs per attack.
+    stopped = {None: {"stager": ["observed"] * 2, "drop": ["observed"], "compromise": ["observed"] * 3},
+               "restrict_network_flow": {"stager": ["observed"] * 2, "drop": ["observed"],
+                                         "compromise": ["denied", "observed", "observed"]},
+               "block_one_destination": {"stager": ["denied"] * 2, "drop": ["observed"],
+                                         "compromise": ["denied", "observed", "denied"]},
+               "disable_account": {"stager": ["observed"] * 2, "drop": [], "compromise": ["observed"]}}
+    for action, outcomes in stopped.items():
+        run = client.reset()["run_id"]
+        if action:
+            client.control(action)
+        for activity, requests in outcomes.items():
+            result = client.step(activity)
+            check(result["requests"] == requests, f"{activity} under {action}: {result['requests']}")
+    run = client.reset()["run_id"]
+    client.control("disable_account")
+    result = client.step("compromise")
+    check(trace(produced(client, run, result)) == [
+        ("refused", "account disabled"), sync, export, *sent("archive-sync", DESTINATION),
+        ("start", "update-agent", "unknown", "svc-update")], "Compromise with the helper's account disabled")
+    run = client.reset()["run_id"]
+    for action in ("activate_backup", "isolate_workstation"):
+        client.control(action)
+    for activity in ("stager", "drop", "compromise"):
+        result = client.step(activity)
+        events = produced(client, run, result)
+        check(result["orders_accepted"] == 2 and result["requests"] == []
+              and trace(events) == [("refused", "workstation isolated")]
+              and order_stations(events) == {"backup-station-01"}, f"{activity} while isolated")
+    client.reset()
+    print("PASS: a flow restriction stops only the helper's archive uploads, a block every archive upload but not "
+          "the drop site, an account disable the helper alone, and an isolation everything on workstation-07")
 
 
 def after_ticks(counts, first, last, connected=True, backup=False, blocked=False, enabled=True, fault=False):

@@ -7,8 +7,8 @@ GET /components (traffic.py) and never logged.
 
 - `workstation-08` is order-intake lane B, and runs a legitimate label sync as
   svc-warehouse-helper, so disabling that account has a business cost.
-- `inventory` is the stock database: it reserves stock for accepted ambient orders and serves
-  stock reads.
+- `inventory` is the stock database: it reserves stock for accepted ambient orders, serves stock
+  reads, and records a bulk export of its stock table as an itemized `db_query` event.
 - `reporting` builds periodic reports and uploads them to the archive through the gateway.
 """
 from __future__ import annotations
@@ -16,7 +16,9 @@ from __future__ import annotations
 import threading
 
 import service
-from service import ACCOUNT, LABEL_SYNC_EVERY, LANE_B, REPORT_EVERY, Rejected, exact, require
+from service import ACCOUNT, ASSET, LABEL_SYNC_EVERY, LANE_B, REPORT_EVERY, Rejected, exact, require
+
+STOCK_ROWS = 1200  # rows in the inventory's stock table, one per stock item
 
 
 class Peer:
@@ -65,6 +67,12 @@ class Peer:
 
     def handle(self, path: str, body: dict) -> dict:
         raise Rejected(404, "Unknown internal route")
+
+    def emit(self, kind: str, detail: dict) -> dict:
+        """One itemized event in the coordinator's event log, with this service as its source."""
+        return service.request(service.URLS["orders"] + "/internal/events", {
+            "run_id": self.run_id, "source_asset": self.role, "event_type": kind, "detail": detail,
+            "outcome": "observed"}, True)
 
 
 def ticked(body: dict) -> int:
@@ -118,6 +126,14 @@ class Inventory(Peer):
             exact(body, ["run_id"])
             self.counters["reservations" if path == "/internal/reserve" else "reads"] += 1
             return {"run_id": self.run_id}
+        if path == "/internal/export":
+            # Itemized: archive-sync's export of the whole stock table from workstation-07, the only
+            # bulk query the lab models. The inventory records who ran it.
+            exact(body, ["run_id", "process", "account", "host"])
+            require((body["process"], body["account"], body["host"]) == ("archive-sync", "svc-archive-sync", ASSET))
+            self.emit("db_query", {"process": body["process"], "account": body["account"], "host": body["host"],
+                                   "table": "stock", "rows": STOCK_ROWS, "query": "bulk_export"})
+            return {"rows": STOCK_ROWS}
         raise Rejected(404, "Unknown internal route")
 
 
