@@ -9,7 +9,7 @@ repository and uses each app only through its contract and configuration.
 
 | Folder | App | Status | Release tags |
 | --- | --- | --- | --- |
-| [warehouse/](warehouse/README.md) | A small warehouse order workflow: the lab the agent's first release works against | Ready to use | `warehouse-v*` |
+| [warehouse/](warehouse/README.md) | A warehouse order workflow that runs by itself: seven services, ambient business traffic, attacks to trigger and an operator console. The lab the agent works against | Ready to use | `warehouse-v*` |
 | [orders/](orders/README.md) | An order platform with a database, workers and a partner integration (stretch) | Skeleton only: PostgreSQL and a stub API | `orders-v*` |
 
 ## Quick start

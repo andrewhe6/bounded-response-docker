@@ -1,31 +1,38 @@
 # Lab guide
 
-Detailed operating notes for the lab, moved verbatim from the README on 2026-11-10.
-The [README](../README.md) has the quick start and a short summary. Run every
-command here from the `warehouse/` folder.
+Detailed operating notes for the lab, moved from the README on 2026-11-10 and
+updated for API version 3.0.0 on 2026-11-15. The [README](../README.md) has the
+quick start and a short summary. Run every command here from the `warehouse/`
+folder.
 
 ## Layout and boundaries
 
-Four containers share one small image:
+Seven containers share one small image:
 
 | Service | Responsibility |
 | --- | --- |
-| `workstation` | Bounded fulfillment steps: two order updates per step, optional helper traffic |
-| `orders` | Order processing, event coordinator, mission health, trusted control listener |
-| `gateway` | Fixed-destination request forwarding and simulated allow/deny rule |
-| `external` | Harmless receiver, with independently recorded receipts |
+| `orders` | Order processing, event coordinator, mission health, trusted control listener, the account state, the ambient traffic schedule and the operator console |
+| `workstation` | `workstation-07`, order-intake lane A: bounded fulfillment steps of two orders each, the approved reconciler, and the modeled helper and attack processes. It also models `backup-station-01` |
+| `workstation-08` | Order-intake lane B, and a legitimate label sync that runs as `svc-warehouse-helper` (3.0.0) |
+| `gateway` | Request forwarding to two fixed destinations; the simulated block and flow restriction |
+| `external` | Harmless receiver for both destinations, with independently recorded receipts |
+| `inventory` | The stock database: reservations for ambient orders, stock reads, and a record of bulk exports (3.0.0) |
+| `reporting` | Periodic reports, uploaded to the archive through the gateway (3.0.0) |
 
-`operations` and `delivery` are internal Docker networks. The workstation joins
-only `operations`; the receiver joins only `delivery`. Gateway and coordinator
-join both. The coordinator alone also joins a bridge network, `host_access`,
-so Docker Desktop can publish its two loopback ports. Service-to-service
-requests still use the internal networks. No service accepts an arbitrary URL,
-shell command, executable, or destination. `archive.example.test` is a logical
-target mapped directly to `http://external:8000`, never resolved or contacted
-outside Docker.
+`operations` and `delivery` are internal Docker networks. `workstation`,
+`workstation-08`, `inventory` and `reporting` join only `operations`; the
+receiver joins only `delivery`. Gateway and coordinator join both. The
+coordinator alone also joins a bridge network, `host_access`, so Docker Desktop
+can publish its three loopback ports. Service-to-service requests still use the
+internal networks. No service accepts an arbitrary URL, shell command,
+executable, or destination. `archive.example.test` and `drop.example.test` are
+logical targets, both mapped to `http://external:8000`, never resolved or
+contacted outside Docker.
 
-Only coordinator ports are published: **127.0.0.1:8765** for reads and
-**127.0.0.1:8766** for authenticated mutations. Containers run as UID 10001,
+Only coordinator ports are published: **127.0.0.1:8765** for reads,
+**127.0.0.1:8766** for authenticated mutations, and **127.0.0.1:8767** for the
+operator console (another port when `LAB_CONSOLE_PORT` names one, for a
+computer where 8767 is taken). Containers run as UID 10001,
 with read-only root filesystems, dropped capabilities, and resource limits.
 There is no Docker socket, host directory mount, or model key. The `host_access`
 bridge gives the coordinator a default route, although its code only calls the
@@ -33,9 +40,11 @@ fixed demo service URLs. Building may fetch the Python base image from its
 registry.
 
 Process-start telemetry is **modeled application evidence**, not kernel process
-tracing: `warehouse-helper` names the simulated task executed by the workstation
-service, not a separate OS executable. Network requests, receiver receipts,
-order updates, and gateway denials use actual inter-service HTTP in Docker.
+tracing: `warehouse-helper`, `inventory-reconciler`, `archive-sync` and
+`update-agent` name simulated tasks executed by the workstation service, not
+separate OS executables, and each start names the account it runs as. Network
+requests, receiver receipts, order updates, gateway denials and the inventory's
+record of a bulk export use actual inter-service HTTP in Docker.
 Isolation is a simulated application control: it stops workstation steps and
 changes mission health; it does not reconfigure Docker or the laptop.
 
@@ -43,7 +52,8 @@ changes mission health; it does not reconfigure Docker or the laptop.
 
 - Docker Desktop (or Docker Engine) running Linux containers, with Docker
   Compose v2.
-- Host ports 8765 and 8766 free on 127.0.0.1.
+- Host ports 8765, 8766 and 8767 free on 127.0.0.1, or another console port
+  in `LAB_CONSOLE_PORT`.
 - Python 3.14, only for the optional checks without Docker.
 
 ## Build, start, readiness, and verify
@@ -64,16 +74,21 @@ docker compose exec -T orders python demo.py health
 Check each native command's `$LASTEXITCODE` before continuing if it reports an
 error. Compose health checks and `/ready` mean the service listeners are ready;
 they deliberately remain ready when an injected mission condition is unhealthy.
-After startup or any service restart, use `reset` before a demonstration.
-`health` should then show `healthy: true` and zero processed orders. A partial
-reset leaves the coordinator inactive; repair service readiness and reset again.
+The coordinator starts a run by itself once every service answers, so a fresh
+lab needs no reset. After a single service restarts, use `reset` before a
+demonstration. `health` should then show `healthy: true` and zero processed
+orders. A partial reset leaves the coordinator inactive; repair service
+readiness and reset again.
 
-The full verification script resets the environment, exercises all eight
-requested behaviors plus scope/authentication/budget checks, and leaves a clean
-run on success. It also asserts the exact key sets that contract version 2
-fixes, for `/ready`, a `/control` response, a step response and an error body,
-so drift from the contract fails it. It uses trusted operator access, never chooses a response on
-behalf of an agent, and exits nonzero on failure.
+The full verification script waits for the boot run, resets the environment,
+exercises every behavior plus scope, authentication and budget checks, and
+leaves a clean run on success. It also asserts the exact key sets that contract
+version 3 fixes, for `/ready`, `/controls`, `/components`, a `/control`
+response, a step response and an error body, so drift from the contract fails
+it. It switches the ambient traffic off while it checks, runs its own ticks for
+the traffic groups, and leaves the traffic as it found it; in Docker it takes
+about a minute, mostly waiting for ticks. It uses trusted operator access, never
+chooses a response on behalf of an agent, and exits nonzero on failure.
 
 ```powershell
 docker compose exec -T orders python verify.py
@@ -88,9 +103,10 @@ py -3.14 -B verify.py --local
 ```
 
 `--in-process` runs the same assertions against the real HTTP handlers using
-memory streams; it does **not** test sockets, process boundaries, Docker images,
-networks, or Compose health checks. `--local` launches the four services as
-child processes on temporary loopback ports, then terminates them. **In `warehouse-v1.0.0`,
+memory streams, with ambient ticks run directly; it does **not** test sockets,
+process boundaries, Docker images, networks, or Compose health checks.
+`--local` launches the seven services as child processes on temporary loopback
+ports, with one ambient tick a second, then terminates them. **In `warehouse-v1.0.0`,
 `--local` fails** (contract gap F1): the verifying process never receives the
 local peer URLs. `warehouse-v1.0.1` fixes it. Both modes create a temporary
 `warehouse-demo-*` directory in the `warehouse/` folder and remove it on exit. Do
@@ -99,11 +115,13 @@ not treat the in-process result as an end-to-end deployment result.
 ## Exercise comparable scenarios
 
 Every `scenario` starts a new neutral run, clears previous state, and performs
-exactly three steps, spaced 0.2 seconds apart (no background workload). Each
-step attempts exactly two orders. `--interval` permits 0–5 seconds between
-steps. Running `normal` or `suspicious` therefore processes six orders with the
-same order cadence; helper requests account for the additional wall time.
-Each run permits at most 60 steps total. Reset for another demonstration when
+exactly three steps, spaced 0.2 seconds apart. Each step attempts exactly two
+orders. `--interval` permits 0–5 seconds between steps. Running `normal` or
+`suspicious` therefore processes six itemized orders with the same order
+cadence; helper requests account for the additional wall time. Ambient business
+traffic may run alongside, but it adds no events and no processed orders (see
+[Ambient business traffic](#ambient-business-traffic)). Each run permits at
+most 120 steps total. Reset for another demonstration when
 the budget is exhausted. A step is synchronous and contains no retries.
 
 ```powershell
@@ -138,20 +156,23 @@ API, event or behavior.
 | `burst` | One `bulk` step | The same process, with three uploads in one step |
 | `covered-burst` | Records the run's approved change (once), then one `bulk` step | Three uploads that an approved change record covers: a benign lookalike |
 | `tamper` | `control block_one_destination` | A control changed outside the agent |
+| `stager` (3.0.0) | One `stager` step | An unknown `archive-sync` process running as the unknown account `svc-archive-sync`, the inventory's record of its bulk export of the whole stock table (`db_query`), and two uploads to the archive |
+| `drop` (3.0.0) | One `drop` step | `warehouse-helper` uploading once to a second site, `drop.example.test` |
+| `compromise` (3.0.0) | One `compromise` step | `warehouse-helper` uploading to the archive and the drop site, `archive-sync` exporting and uploading the inventory, and an unknown `update-agent` (`svc-update`) |
 
 ```powershell
 docker compose exec -T orders python demo.py reset
 docker compose exec -T orders python demo.py attack exfil
-docker compose exec -T orders python demo.py attack burst
+docker compose exec -T orders python demo.py attack stager
 ```
 
-Each `exfil`, `burst` or `covered-burst` uses one of the run's 60 steps. An
-attack starts a new run first, and says so in its `new_run` field, when:
+Every attack except `tamper` uses one of the run's 120 steps. An attack starts
+a new run first, and says so in its `new_run` field, when:
 
-- the lab has no active run, as after a restart or on a fresh boot;
+- the lab has no active run, as after a restart;
 - the run would keep fewer than 3 steps for the agent's verification probes;
-- the run would grow past about 70 events, leaving no room for the probes'
-  events in the 100-event review.
+- the run would grow past about 980 events, leaving too little of the 1,024
+  retained events for the probes' events.
 
 So an attack works on any lab that is up. Other commands still act only on the
 current run. When one fails, the CLI prints a JSON error with a `hint`, for
@@ -170,6 +191,24 @@ After a block, `step helper` must report `requests: ["denied"]`, emit a gateway
 denial, and add two processed orders while mission health remains healthy. No
 new receiver receipt should appear. After unblocking, a fresh helper step must
 report `observed` and produce a new receiver receipt.
+
+### Which control stops which attack
+
+Each 3.0.0 attack is stopped completely by a different narrowest control, so a
+responder that always picks the same control is wrong for some of them. A
+cell lists the requests each single control denies or prevents.
+
+| Attack | Flow restriction | Destination block | Account disable | Isolation (with the backup) |
+| --- | --- | --- | --- | --- |
+| `exfil`, `burst` | All | All | All | All |
+| `stager` | None | All | None | All |
+| `drop` | None | None | All | All |
+| `compromise` | The helper's archive upload | Both archive uploads, not the drop-site upload | The helper's two uploads, not `archive-sync`'s | All |
+
+The business cost differs too, and shows on `/components`: a block denies
+reconciliation and report uploads, a disable refuses label sync on
+`workstation-08`, and an isolation stops lane A unless the backup takes it, and
+stops reconciliation either way. The flow restriction costs nothing.
 
 ## Flow restriction, reconciliation and control state
 
@@ -199,10 +238,15 @@ coordinator's run, and never shows fault or scenario state.
 ## Account disable
 
 `disable_account` disables `svc-warehouse-helper`, the account
-`warehouse-helper` runs as. While it is disabled, a `helper` or `bulk` step
-still submits its two orders, then records one `control_denial` with reason
-`account disabled`, starts no helper process and sends no archive request.
-Orders and `reconcile` don't use the account and are unaffected.
+`warehouse-helper` runs as. The coordinator holds the account state and
+propagates it to both stations (3.0.0). While it is disabled, a `helper`,
+`bulk` or `drop` step still submits its two orders, then records one
+`control_denial` with reason `account disabled`, starts no helper process and
+sends no request. Orders, `reconcile` and the processes that run as other
+accounts (`archive-sync`, `update-agent`) are unaffected, so a `compromise`
+step still runs its `archive-sync` part. The legitimate label sync on
+`workstation-08` also runs as `svc-warehouse-helper`, so it is refused while
+the account is disabled: the business cost of this control.
 
 ```powershell
 docker compose exec -T orders python demo.py scenario suspicious
@@ -218,11 +262,11 @@ docker compose exec -T orders python demo.py step helper
 `activate_backup` moves order intake to `backup-station-01`, a standby
 station modeled inside the `workstation` service (no fifth container). While
 the backup is active, every step's two orders come from `backup-station-01`,
-whether or not `workstation-07` is isolated. Helper, bulk and reconcile
-activity still needs a connected `workstation-07`. `/health.healthy` is true
-when the run is active, no order fault is active, and the active intake
-station can submit, so isolating `workstation-07` after the backup is active
-leaves the mission healthy. `restore_primary` is refused with `409 "Primary
+whether or not `workstation-07` is isolated. Every other activity still needs a
+connected `workstation-07`. `/health.healthy` is true when the run is active,
+no order fault is active, lane A's active intake station can submit, and lane
+B (`workstation-08`) can submit, so isolating `workstation-07` after the backup
+is active leaves the mission healthy. `restore_primary` is refused with `409 "Primary
 intake is isolated"` while `workstation-07` is isolated; reconnect first.
 
 ```powershell
@@ -242,9 +286,11 @@ reset clears all three 2.1.0 controls.
 ## Separate verification fault and isolation
 
 The failure scenario arms a trusted test hook; it does not apply a response.
-The next block or isolation action activates an independent order-service
-health fault **after** the response is applied. Evidence shows unavailable
-order service and failed order updates, without fault-hook or scenario labels.
+The next forward control (a block, flow restriction, account disable or
+isolation) activates an independent order-service health fault **after** the
+response is applied. Evidence shows unavailable order service and failed order
+updates, without fault-hook or scenario labels. Ambient orders fail too while
+the fault is active, which `/components` counts.
 
 ```powershell
 docker compose exec -T orders python demo.py scenario verification_failure
@@ -278,6 +324,54 @@ changes a gateway rule or reconnects a workstation.
 Isolation independently prevents workstation steps and makes aggregate mission
 health unhealthy. Reconnection restores that control only.
 
+## Ambient business traffic
+
+From the moment the lab starts, the coordinator runs one tick of normal
+warehouse work every 3 seconds (3.0.0). On each tick, both lanes submit one
+order and the inventory reserves stock for each accepted one. Every 2nd tick
+runs a label sync on `workstation-08`, every 3rd a reconciliation upload from
+`workstation-07`, and every 5th a report from `reporting`, counted from the
+run's first tick. The controls shape it as the section above describes, and an
+order fault fails every ambient order.
+
+Ambient work is **metered on `GET /components` only**. It never adds events,
+steps, `/health` counts or itemized orders, so it never disturbs the evidence a
+consumer reads or the exact before-and-after checks of a control. Steps,
+attacks, controls and probes stay itemized events. This is a modeling
+simplification; real business traffic would be logged like any other activity.
+
+```powershell
+docker compose exec -T orders python demo.py components
+docker compose exec -T orders python demo.py traffic off
+docker compose exec -T orders python demo.py traffic on
+```
+
+A reset zeroes every counter and keeps the traffic on or off. To start the lab
+with the traffic off, or with another interval (1–60 seconds), set `TRAFFIC=off`
+or `TRAFFIC_INTERVAL` before `docker compose up`.
+
+## Operator console
+
+The coordinator serves a console for the operator at
+`http://127.0.0.1:8767/` (3.0.0). It shows the run, mission health, every
+control, the fault, the business traffic counters and the newest events, and it
+triggers every attack and scenario, a new run, the traffic switch and the
+fault. It keeps a journal of what it triggered and labels the events each
+action produced: the ground truth for a presenter, which never reaches the read
+API. The agent never reads, links to or proxies the console.
+
+```powershell
+docker compose exec -T orders python demo.py console
+```
+
+Open the printed link in a browser on the same computer. It carries this lab
+boot's console token in its fragment, which the browser never sends to a
+server; the page keeps it in the browser's storage until the lab restarts and
+rotates it. The console only answers requests addressed to its own host and
+port, requires the token on every API call, accepts an action only as JSON from
+its own origin, loads nothing external, and logs nothing. Treat the link like a
+password for this lab boot.
+
 ## Inspect, reset, and stop
 
 Read endpoints need no credential and can also be inspected directly:
@@ -286,6 +380,8 @@ Read endpoints need no credential and can also be inspected directly:
 Invoke-RestMethod 'http://127.0.0.1:8765/ready' | ConvertTo-Json -Depth 10
 Invoke-RestMethod 'http://127.0.0.1:8765/health' | ConvertTo-Json -Depth 10
 Invoke-RestMethod 'http://127.0.0.1:8765/rules' | ConvertTo-Json -Depth 10
+Invoke-RestMethod 'http://127.0.0.1:8765/controls' | ConvertTo-Json -Depth 10
+Invoke-RestMethod 'http://127.0.0.1:8765/components' | ConvertTo-Json -Depth 10
 Invoke-RestMethod 'http://127.0.0.1:8765/events?limit=50&after=0' | ConvertTo-Json -Depth 10
 docker compose exec -T orders python demo.py reset
 docker compose exec -T orders python demo.py health
@@ -295,8 +391,10 @@ docker compose down
 ```
 
 Reset creates a new random neutral run ID, resets event numbering, empties
-events and counts, restores workstation connectivity and the gateway allow
-rule, resets receiver counts, and clears both active and armed faults. Reset
+events and counts, restores every control (workstation connectivity, the
+gateway's allow rule and flow, the account and primary intake), resets receiver
+counts and the `/components` counters, and clears both active and armed faults.
+The traffic stays on or off. Reset
 is serialized with operator steps/controls. Every data mutation carries a run
 ID; stale orders, events, controls, and steps are rejected with HTTP 409.
 Internal peer resets also compare the prior run ID, so a delayed reset cannot
@@ -314,7 +412,7 @@ or network settings are changed.
 
 ## API summary
 
-[contract/README.md](../contract/README.md) is the full specification, version 2:
+[contract/README.md](../contract/README.md) is the full specification, version 3:
 exact fields, error messages and codes, the compatibility rule, known gaps, and
 JSON Schemas. In brief:
 
@@ -322,11 +420,12 @@ Read evidence on port 8765:
 
 | Method/path | Result |
 | --- | --- |
-| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`2.2.0`); `peers` gives each peer's run ID (null after a peer restart until reset) |
+| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`3.0.0`); `peers` gives each of the six peers' run ID (null after a peer restart until reset) |
 | `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard; `order=oldest` pages forward from the cursor (2.2.0) |
 | `GET /health` | Neutral run ID, aggregate mission health, order availability/count, workstation connectivity/steps, telemetry retention/drop counts |
 | `GET /rules` | Neutral run ID, exact destination, blocked boolean |
-| `GET /controls` | Every control's state: destination, flow, account, workstation and order intake; 409 unless the gateway and workstation are on the coordinator's run |
+| `GET /controls` | Every control's state: destination, flow, account, workstation and order intake; 409 unless the gateway and both stations are on the coordinator's run |
+| `GET /components` | The ambient traffic's state and every component's counters for the run (3.0.0); 409 unless every metered service is on the coordinator's run |
 
 Events retain at most 1,024 entries. Reads return the **most recent tail** by
 default; with `order=oldest` they return the oldest events after the cursor, so a
@@ -360,8 +459,10 @@ IDs are monotonic and stable within a run; use `(run_id, event_id)` as the key.
 Timestamps are real UTC observation times, so they differ between repetitions.
 `source_asset` is the producing service and `workstation_id` the subject.
 `process_start`, `network_connection`, `change_record`, `order_update`,
-`destination_received`, `health_condition`, `control_changed`, and
-`control_denial` events describe the warehouse. `observed` records a completed
+`destination_received`, `health_condition`, `control_changed`,
+`control_denial`, and (3.0.0) `db_query` events describe the warehouse. Every
+`process_start` names its account, and every `destination_received` names its
+destination (3.0.0). `observed` records a completed
 operation; `denied` records a control denial; `failed` records an unsuccessful
 operation. Scenario names, armed-fault state, expected conclusions, and
 prescribed responses are absent from read APIs.
@@ -373,9 +474,10 @@ JSON objects with exactly the documented fields, and a matching current run ID:
 | --- | --- |
 | `POST /control` | `run_id`, `action`, `target`; actions/targets listed below |
 | `POST /operator/reset` | `run_id` (null only before the first reset after coordinator boot) |
-| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, `bulk`, or `reconcile` |
+| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, `bulk`, `reconcile`, or (3.0.0) `stager`, `drop`, `compromise` |
 | `POST /operator/authorize` | `run_id`; records the predefined scoped change record once |
 | `POST /operator/fault` | `run_id`, `operation`: `arm_after_action` or `clear` |
+| `POST /operator/traffic` | `enabled`, a boolean (3.0.0); not run-bound, emits no event |
 
 Only these exact response-control pairs are accepted:
 
@@ -391,6 +493,7 @@ Only these exact response-control pairs are accepted:
 | `enable_account` | `svc-warehouse-helper` |
 | `activate_backup` | `order-intake` |
 | `restore_primary` | `order-intake` |
+| `restart_order_service` | `order-service` |
 
 For example, `/control` accepts
 `{"run_id":"<current id>","action":"block_one_destination","target":"archive.example.test"}`.
@@ -420,6 +523,11 @@ an evidence API, or included in service request logs. Restarting the coordinator
 rotates it. The CLI looks up the current run automatically, which suits trusted
 operators only.
 
+The operator console has its own token (3.0.0), written next to the control
+token at boot and printed only by `demo.py console`, inside a link. It
+authorizes the console's own routes, never the control or peer routes, and it
+rotates with the coordinator.
+
 Trusted operators retain scenario/reset/fault access for testing; this lab
 credential is not production authentication or a per-route identity system.
 The environment neither verifies approvals nor issues them. Scenario setup is
@@ -429,7 +537,9 @@ outside agent evidence, and a scenario never invokes `/control` automatically.
 
 Before extraction, the team's baseline (November 2026) ran `verify.py` inside
 Docker successfully on both team laptops, against version 1 of this code at its
-old location in the agent repository. There is no CI: the Docker, `--local` and
+old location in the agent repository. On 2026-11-15, `verify.py` for API
+version 3.0.0 passed in Docker Desktop on Windows 11, with `--local` and with
+`--in-process`. There is no CI: the Docker, `--local` and
 `--in-process` checks run locally before every commit that changes this folder.
 
 This is a small, single-operator lab with volatile state, modeled process
