@@ -58,13 +58,18 @@ th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
          font-size: 12px; font-weight: 600; white-space: nowrap; }
 .empty { color: var(--muted); }
 #result { margin-top: 10px; min-height: 1.4em; color: var(--muted); }
+#result.done { color: var(--text); }
+.intro { margin: 0 0 12px; color: var(--muted); }
+details.panel > summary { cursor: pointer; font-size: 14px; font-weight: 600; text-transform: uppercase;
+                          letter-spacing: .04em; color: var(--muted); }
+details.panel[open] > summary { margin-bottom: 10px; }
 </style>
 </head>
 <body>
 <header>
   <div>
     <h1>Warehouse lab console</h1>
-    <p class="sub">For the operator only: the agent never reads, links to or proxies this page.
+    <p class="sub">Start an attack here, then watch the agent dashboard respond. The agent never sees this page.
       Run <code id="run">…</code></p>
   </div>
   <div class="badges" aria-live="polite">
@@ -75,32 +80,38 @@ th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
 <p id="banner" class="banner" hidden></p>
 <main>
   <section class="panel wide" aria-labelledby="actions-title">
-    <h2 id="actions-title">Trigger</h2>
-    <div id="menu-groups"></div>
+    <h2 id="actions-title">Attacks</h2>
+    <p class="intro">Each attack acts once on the current run. The agent flags it within a few seconds and
+      responds after about 20.</p>
+    <div class="buttons" id="attacks"></div>
     <p id="result" aria-live="polite"></p>
   </section>
   <section class="panel" aria-labelledby="state-title">
-    <h2 id="state-title">Mission and controls</h2>
+    <h2 id="state-title">Lab now</h2>
     <dl id="state"></dl>
   </section>
-  <section class="panel" aria-labelledby="business-title">
-    <h2 id="business-title">Business traffic (ambient, metered)</h2>
-    <div class="table-wrap"><table id="business"></table></div>
-  </section>
-  <section class="panel wide" aria-labelledby="journal-title">
-    <h2 id="journal-title">Ground truth: what this console triggered</h2>
+  <section class="panel" aria-labelledby="journal-title">
+    <h2 id="journal-title">What you triggered</h2>
     <div class="table-wrap"><table id="journal"></table></div>
   </section>
-  <section class="panel wide" aria-labelledby="feed-title">
-    <h2 id="feed-title">Event feed, newest first</h2>
+  <details class="panel wide">
+    <summary>More: new run, scenarios, traffic, fault</summary>
+    <div id="menu-groups"></div>
+  </details>
+  <details class="panel wide">
+    <summary>Business traffic counters</summary>
+    <div class="table-wrap"><table id="business"></table></div>
+  </details>
+  <details class="panel wide">
+    <summary>Event feed, newest first</summary>
     <div class="table-wrap"><table id="feed"></table></div>
-  </section>
+  </details>
 </main>
 <script type="application/json" id="menu">{{actions}}</script>
 <script nonce="{{nonce}}">
 "use strict";
 const STORE = "lab-console-token";
-const GROUPS = ["Attack", "Scenario", "Session", "Traffic", "Fault"];
+const GROUPS = ["Session", "Scenario", "Traffic", "Fault"];  // under "More"; attacks come first
 const menu = JSON.parse(document.getElementById("menu").textContent);
 let busy = false;
 
@@ -169,21 +180,26 @@ async function call(path, options) {
   return body;
 }
 
+function buttons(grid, items) {
+  for (const item of items) {
+    const button = el("button");
+    button.type = "button";
+    button.dataset.action = item.key;
+    button.append(el("span", item.label, "name"), el("span", item.what, "what"));
+    button.addEventListener("click", () => act(item));
+    grid.append(button);
+  }
+}
+
 function buildMenu() {
+  buttons(document.getElementById("attacks"), menu.filter((item) => item.group === "Attack"));
   const holder = document.getElementById("menu-groups");
   for (const group of GROUPS) {
     const items = menu.filter((item) => item.group === group);
     if (!items.length) continue;
-    holder.append(el("h3", group === "Attack" ? "Attacks" : group === "Scenario" ? "Scenarios (each starts a new run)" : group));
+    holder.append(el("h3", group === "Scenario" ? "Scenarios (each starts a new run)" : group));
     const grid = el("div", null, "buttons");
-    for (const item of items) {
-      const button = el("button");
-      button.type = "button";
-      button.dataset.action = item.key;
-      button.append(el("span", item.label, "name"), el("span", item.what, "what"));
-      button.addEventListener("click", () => act(item));
-      grid.append(button);
-    }
+    buttons(grid, items);
     holder.append(grid);
   }
 }
@@ -194,6 +210,7 @@ async function act(item) {
   const buttons = document.querySelectorAll("button[data-action]");
   buttons.forEach((button) => { button.disabled = true; });
   const result = document.getElementById("result");
+  result.className = "";
   result.textContent = item.group + " " + item.label + ": running…";
   try {
     const body = await call("/api/act", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -201,7 +218,9 @@ async function act(item) {
     const entry = body.entry;
     const range = entry.events ? " (events " + (entry.events.after + 1) + "–" + entry.events.last + ")" : "";
     const error = body.result && body.result.error ? ": " + body.result.error : "";
-    result.textContent = item.group + " " + item.label + ": " + entry.outcome + error + range;
+    const next = item.group === "Attack" && entry.outcome === "done" ? ". Now watch the agent dashboard." : "";
+    result.className = next ? "done" : "";
+    result.textContent = item.group + " " + item.label + ": " + entry.outcome + error + range + next;
   } catch (error) {
     result.textContent = item.group + " " + item.label + ": " + error.message;
   } finally {
@@ -223,21 +242,21 @@ function renderState(status) {
   const items = [];
   if (health.error) items.push(["Health", el("span", health.error, "no")]);
   else {
-    items.push(["Mission healthy", yesNo(health.healthy, true)]);
-    items.push(["Order service available", yesNo(health.order_service && health.order_service.available, true)]);
-    items.push(["Itemized orders this run", health.order_service ? health.order_service.processed_orders : "?"]);
-    items.push(["Events retained", health.telemetry ? health.telemetry.retained_events : "?"]);
+    items.push(["Orders flowing", yesNo(health.healthy, true)]);
+    items.push(["Order service up", yesNo(health.order_service && health.order_service.available, true)]);
+    items.push(["Events this run", health.telemetry ? health.telemetry.retained_events : "?"]);
   }
   if (controls.error) items.push(["Controls", el("span", controls.error, "no")]);
   else if (controls.destination) {
+    items.push(["Helper's archive flow restricted", yesNo(controls.flow.restricted, false)]);
     items.push(["archive.example.test blocked", yesNo(controls.destination.blocked, false)]);
-    items.push(["Helper flow restricted", yesNo(controls.flow.restricted, false)]);
     items.push(["svc-warehouse-helper enabled", yesNo(controls.account.enabled, true)]);
     items.push(["workstation-07 connected", yesNo(controls.workstation.connected, true)]);
-    items.push(["Lane A intake", controls.order_intake.active]);
+    items.push(["Lane A order intake on", controls.order_intake.active]);
   }
-  items.push(["Fault armed", yesNo(status.fault.armed, false)]);
-  items.push(["Fault active", yesNo(status.fault.active, false)]);
+  if (status.fault.armed || status.fault.active) {
+    items.push(["Fault", el("span", status.fault.active ? "active: the order service has failed" : "armed", "no")]);
+  }
   state.replaceChildren();
   for (const [term, value] of items) {
     const dd = el("dd");
@@ -273,11 +292,10 @@ function render(status) {
   traffic.className = "badge " + (view && view.enabled ? "ok" : "warn");
   renderState(status);
   renderBusiness(status);
-  fill(document.getElementById("journal"), ["Time", "Trigger", "Outcome", "Events", "Run"],
+  fill(document.getElementById("journal"), ["Time", "Trigger", "Outcome", "Events"],
        status.journal.map((entry) => [clock(entry.time), entry.group + ": " + entry.label, entry.outcome,
-                                       entry.events ? entry.events.after + 1 + "–" + entry.events.last : "none",
-                                       el("span", entry.run_id ? entry.run_id.slice(0, 8) : "", "mono")]),
-       "Nothing triggered from this console since the lab started.");
+                                       entry.events ? entry.events.after + 1 + "–" + entry.events.last : "none"]),
+       "Nothing yet. Start an attack above.");
   fill(document.getElementById("feed"), ["Event", "Time", "Source", "Type", "Outcome", "Detail", "Triggered by"],
        status.feed.map((event) => [el("span", event.event_id, "mono"), clock(event.time), event.source,
                                    event.type, event.outcome, el("span", event.detail, "detail"),

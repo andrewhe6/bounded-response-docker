@@ -753,6 +753,7 @@ def verify_console(client, send, port):
     check(token not in text and not re.search(r"https?:|//[a-z]|\ssrc=|<link|@import", text),
           "The console page carries the token or loads something external")
     check(send("GET", "/", {"Host": host})[1]["content-security-policy"] != policy, "Console nonce reused")
+    check(send("GET", "/favicon.ico", {"Host": host})[:3:2] == (204, b""), "The console serves an icon")
     for wrong in ({"Host": f"evil.example:{port}"}, {"Host": f"127.0.0.1:{port + 1}"}, {}):
         check(send("GET", "/", wrong)[0] == 403, f"Console served to {wrong}")
 
