@@ -353,12 +353,14 @@ or `TRAFFIC_INTERVAL` before `docker compose up`.
 ## Operator console
 
 The coordinator serves a console for the operator at
-`http://127.0.0.1:8767/` (3.0.0). It shows the run, mission health, every
-control, the fault, the business traffic counters and the newest events, and it
-triggers every attack and scenario, a new run, the traffic switch and the
-fault. It keeps a journal of what it triggered and labels the events each
-action produced: the ground truth for a presenter, which never reaches the read
-API. The agent never reads, links to or proxies the console.
+`http://127.0.0.1:8767/` (3.0.0). The attacks come first; after one, watch the
+agent's dashboard. Beside them are the lab's state now (orders, controls, an
+armed or active fault) and a journal of what you triggered, the ground truth
+for a presenter, which never reaches the read API. Folded away under **More**
+are a new run, the scenarios, the traffic switch and the fault; the business
+traffic counters and the newest events, each labelled with the action that
+produced it, fold away too. The page asks for no icon. The agent never reads,
+links to or proxies the console.
 
 ```powershell
 docker compose exec -T orders python demo.py console

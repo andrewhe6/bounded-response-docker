@@ -3,6 +3,16 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## Unreleased
+
+No API change: `/ready` still reports `"contract_version": "3.0.0"`, and the contract is unchanged.
+
+- **Changed** the operator console's page: the attacks come first, with a hint to watch the agent's
+  dashboard; the lab's state and the journal sit beside them; a new run, the scenarios, the traffic
+  switch, the fault, the business counters and the event feed fold away. Plainer state labels.
+- **Changed** the console answers `/favicon.ico` with an empty `204`, so the page has no icon.
+  `verify.py` checks it.
+
 ## warehouse-v3.0.0 (2026-11-16)
 
 API version 3.0.0, a MAJOR release: `/ready`'s `peers` gains services. The lab becomes a living

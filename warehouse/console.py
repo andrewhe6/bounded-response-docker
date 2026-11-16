@@ -177,6 +177,8 @@ def handler(console):
             try:
                 require(self.headers.get("Host", "") in console.hosts, "Unknown host", 403)
                 path = urllib.parse.urlsplit(self.path).path
+                if path == "/favicon.ico":  # no icon: answer the browser's request with nothing
+                    return self.reply(204, b"", "text/plain", "default-src 'none'; frame-ancestors 'none'")
                 if path == "/" and method == "GET":
                     nonce = secrets.token_urlsafe(18)
                     return self.reply(200, console.page(nonce).encode(), "text/html; charset=utf-8",
