@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Warehouse lab console</title>
+<style nonce="{{nonce}}">
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5b6475; --line: #dde1e8;
+  --accent: #2456c7; --ok: #17803d; --bad: #b42318; --warn: #a15c00; --chip: #eef1f6;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --panel: #1a1f27; --text: #e5e8ee; --muted: #9aa3b2; --line: #2c333f;
+    --accent: #7aa2ff; --ok: #4cc27a; --bad: #ff7b72; --warn: #e3a64a; --chip: #232a35;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+         padding: 16px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+h1 { margin: 0; font-size: 18px; }
+h2 { margin: 0 0 10px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+h3 { margin: 12px 0 6px; font-size: 13px; color: var(--muted); }
+.sub { margin: 2px 0 0; color: var(--muted); }
+code, .mono { font-family: var(--mono); font-size: 12.5px; }
+.badges { display: flex; gap: 8px; flex-wrap: wrap; }
+.badge { padding: 4px 10px; border-radius: 999px; background: var(--chip); font-weight: 600; font-size: 12.5px; }
+.badge.ok { color: var(--ok); } .badge.bad { color: var(--bad); } .badge.warn { color: var(--warn); }
+.banner { margin: 16px 20px 0; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 8px;
+          color: var(--bad); background: var(--panel); }
+.notice { margin: 16px 20px 0; padding: 10px 14px; border-radius: 8px; background: var(--panel);
+          border: 1px solid var(--line); }
+main { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; padding: 16px 20px 32px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.wide { grid-column: 1 / -1; }
+.buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+button { text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+         background: var(--chip); color: var(--text); font: inherit; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:disabled { opacity: .55; cursor: progress; }
+button .name { display: block; font-family: var(--mono); font-weight: 600; }
+button .what { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+dt { color: var(--muted); } dd { margin: 0; font-weight: 600; }
+.yes { color: var(--ok); } .no { color: var(--bad); }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+#feed td:nth-child(-n+3), #journal td:first-child, #business td:first-child { white-space: nowrap; }
+.detail { color: var(--muted); word-break: break-word; }
+.label { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); color: var(--accent);
+         font-size: 12px; font-weight: 600; white-space: nowrap; }
+.empty { color: var(--muted); }
+#result { margin-top: 10px; min-height: 1.4em; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Warehouse lab console</h1>
+    <p class="sub">For the operator only: the agent never reads, links to or proxies this page.
+      Run <code id="run">…</code></p>
+  </div>
+  <div class="badges" aria-live="polite">
+    <span id="health" class="badge">Health …</span>
+    <span id="traffic" class="badge">Traffic …</span>
+  </div>
+</header>
+<p id="banner" class="banner" hidden></p>
+<main>
+  <section class="panel wide" aria-labelledby="actions-title">
+    <h2 id="actions-title">Trigger</h2>
+    <div id="menu-groups"></div>
+    <p id="result" aria-live="polite"></p>
+  </section>
+  <section class="panel" aria-labelledby="state-title">
+    <h2 id="state-title">Mission and controls</h2>
+    <dl id="state"></dl>
+  </section>
+  <section class="panel" aria-labelledby="business-title">
+    <h2 id="business-title">Business traffic (ambient, metered)</h2>
+    <div class="table-wrap"><table id="business"></table></div>
+  </section>
+  <section class="panel wide" aria-labelledby="journal-title">
+    <h2 id="journal-title">Ground truth: what this console triggered</h2>
+    <div class="table-wrap"><table id="journal"></table></div>
+  </section>
+  <section class="panel wide" aria-labelledby="feed-title">
+    <h2 id="feed-title">Event feed, newest first</h2>
+    <div class="table-wrap"><table id="feed"></table></div>
+  </section>
+</main>
+<script type="application/json" id="menu">{{actions}}</script>
+<script nonce="{{nonce}}">
+"use strict";
+const STORE = "lab-console-token";
+const GROUPS = ["Attack", "Scenario", "Session", "Traffic", "Fault"];
+const menu = JSON.parse(document.getElementById("menu").textContent);
+let busy = false;
+
+// The token arrives once in the URL fragment (never sent to the server), then lives in this
+// origin's storage until the lab restarts and rotates it.
+const token = (() => {
+  const match = /(?:^#|&)token=([A-Za-z0-9_-]{20,128})/.exec(location.hash);
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  try {
+    if (match) localStorage.setItem(STORE, match[1]);
+    return localStorage.getItem(STORE) || (match && match[1]);
+  } catch (error) {
+    return match && match[1];
+  }
+})();
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (className) node.className = className;
+  return node;
+}
+
+function row(cells, header) {
+  const tr = el("tr");
+  for (const cell of cells) {
+    const td = el(header ? "th" : "td");
+    if (cell instanceof Node) td.append(cell); else td.textContent = cell == null ? "" : String(cell);
+    tr.append(td);
+  }
+  return tr;
+}
+
+function fill(table, head, rows, empty) {
+  table.replaceChildren(row(head, true));
+  if (!rows.length) {
+    const tr = el("tr");
+    const td = el("td", empty, "empty");
+    td.colSpan = head.length;
+    tr.append(td);
+    table.append(tr);
+  }
+  for (const cells of rows) table.append(row(cells));
+}
+
+function clock(iso) {
+  const time = new Date(iso);
+  return isNaN(time) ? iso : time.toLocaleTimeString();
+}
+
+function banner(text) {
+  const node = document.getElementById("banner");
+  node.hidden = !text;
+  node.textContent = text || "";
+}
+
+async function call(path, options) {
+  const response = await fetch(path, {cache: "no-store", ...options,
+    headers: {"X-Console-Token": token || "", ...(options && options.headers)}});
+  const body = await response.json().catch(() => ({error: "Unreadable response"}));
+  if (response.status === 401) {
+    banner("This page needs this lab boot's console link. In the lab's warehouse folder, run " +
+           "\"docker compose exec orders python demo.py console\" and open the link it prints.");
+  }
+  if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
+  return body;
+}
+
+function buildMenu() {
+  const holder = document.getElementById("menu-groups");
+  for (const group of GROUPS) {
+    const items = menu.filter((item) => item.group === group);
+    if (!items.length) continue;
+    holder.append(el("h3", group === "Attack" ? "Attacks" : group === "Scenario" ? "Scenarios (each starts a new run)" : group));
+    const grid = el("div", null, "buttons");
+    for (const item of items) {
+      const button = el("button");
+      button.type = "button";
+      button.dataset.action = item.key;
+      button.append(el("span", item.label, "name"), el("span", item.what, "what"));
+      button.addEventListener("click", () => act(item));
+      grid.append(button);
+    }
+    holder.append(grid);
+  }
+}
+
+async function act(item) {
+  if (busy) return;
+  busy = true;
+  const buttons = document.querySelectorAll("button[data-action]");
+  buttons.forEach((button) => { button.disabled = true; });
+  const result = document.getElementById("result");
+  result.textContent = item.group + " " + item.label + ": running…";
+  try {
+    const body = await call("/api/act", {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({action: item.key})});
+    const entry = body.entry;
+    const range = entry.events ? " (events " + (entry.events.after + 1) + "–" + entry.events.last + ")" : "";
+    const error = body.result && body.result.error ? ": " + body.result.error : "";
+    result.textContent = item.group + " " + item.label + ": " + entry.outcome + error + range;
+  } catch (error) {
+    result.textContent = item.group + " " + item.label + ": " + error.message;
+  } finally {
+    busy = false;
+    buttons.forEach((button) => { button.disabled = false; });
+    refresh();
+  }
+}
+
+function yesNo(value, good) {
+  if (value === undefined || value === null) return el("span", "unknown", "empty");
+  return el("span", value ? "yes" : "no", value === good ? "yes" : "no");
+}
+
+function renderState(status) {
+  const state = document.getElementById("state");
+  const health = status.health || {};
+  const controls = status.controls || {};
+  const items = [];
+  if (health.error) items.push(["Health", el("span", health.error, "no")]);
+  else {
+    items.push(["Mission healthy", yesNo(health.healthy, true)]);
+    items.push(["Order service available", yesNo(health.order_service && health.order_service.available, true)]);
+    items.push(["Itemized orders this run", health.order_service ? health.order_service.processed_orders : "?"]);
+    items.push(["Events retained", health.telemetry ? health.telemetry.retained_events : "?"]);
+  }
+  if (controls.error) items.push(["Controls", el("span", controls.error, "no")]);
+  else if (controls.destination) {
+    items.push(["archive.example.test blocked", yesNo(controls.destination.blocked, false)]);
+    items.push(["Helper flow restricted", yesNo(controls.flow.restricted, false)]);
+    items.push(["svc-warehouse-helper enabled", yesNo(controls.account.enabled, true)]);
+    items.push(["workstation-07 connected", yesNo(controls.workstation.connected, true)]);
+    items.push(["Lane A intake", controls.order_intake.active]);
+  }
+  items.push(["Fault armed", yesNo(status.fault.armed, false)]);
+  items.push(["Fault active", yesNo(status.fault.active, false)]);
+  state.replaceChildren();
+  for (const [term, value] of items) {
+    const dd = el("dd");
+    if (value instanceof Node) dd.append(value); else dd.textContent = String(value);
+    state.append(el("dt", term), dd);
+  }
+}
+
+function renderBusiness(status) {
+  const view = status.components || {};
+  const table = document.getElementById("business");
+  if (view.error || !view.components) {
+    fill(table, ["Component", "Counters"], [], view.error || "Unavailable");
+    return;
+  }
+  const rows = Object.entries(view.components).map(([name, counters]) => [
+    el("span", name, "mono"),
+    Object.entries(counters).map(([key, value]) => key.replace(/_/g, " ") + " " + value).join(" · ")]);
+  fill(table, ["Component", "Counters this run"], rows, "No counters");
+}
+
+function render(status) {
+  banner("");
+  document.getElementById("run").textContent = status.run_id || "none";
+  const health = document.getElementById("health");
+  const healthy = status.health && status.health.healthy;
+  health.textContent = healthy ? "Mission healthy" : "Mission unhealthy";
+  health.className = "badge " + (healthy ? "ok" : "bad");
+  const traffic = document.getElementById("traffic");
+  const view = status.components && status.components.traffic;
+  traffic.textContent = view ? (view.enabled ? "Traffic on · tick " + view.ticks + " · every " +
+                                view.interval_seconds + " s" : "Traffic off") : "Traffic unknown";
+  traffic.className = "badge " + (view && view.enabled ? "ok" : "warn");
+  renderState(status);
+  renderBusiness(status);
+  fill(document.getElementById("journal"), ["Time", "Trigger", "Outcome", "Events", "Run"],
+       status.journal.map((entry) => [clock(entry.time), entry.group + ": " + entry.label, entry.outcome,
+                                       entry.events ? entry.events.after + 1 + "–" + entry.events.last : "none",
+                                       el("span", entry.run_id ? entry.run_id.slice(0, 8) : "", "mono")]),
+       "Nothing triggered from this console since the lab started.");
+  fill(document.getElementById("feed"), ["Event", "Time", "Source", "Type", "Outcome", "Detail", "Triggered by"],
+       status.feed.map((event) => [el("span", event.event_id, "mono"), clock(event.time), event.source,
+                                   event.type, event.outcome, el("span", event.detail, "detail"),
+                                   event.label ? el("span", event.label, "label") : ""]),
+       "No events in this run yet. Ambient business traffic is metered, never logged as events.");
+}
+
+async function refresh() {
+  if (!token) {
+    banner("This page needs this lab boot's console link. In the lab's warehouse folder, run " +
+           "\"docker compose exec orders python demo.py console\" and open the link it prints.");
+    return;
+  }
+  try {
+    render(await call("/api/status"));
+  } catch (error) {
+    if (!document.getElementById("banner").textContent) banner("Lab unavailable: " + error.message);
+  }
+}
+
+buildMenu();
+refresh();
+setInterval(() => { if (!document.hidden && !busy) refresh(); }, 2000);
+</script>
+</body>
+</html>

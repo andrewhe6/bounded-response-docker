@@ -1,9 +1,11 @@
 """Full HTTP verification; --local runs identical services without Docker."""
 import argparse
 import contextlib
+import http.client
 import json
 import io
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -70,24 +72,45 @@ def boot_run(client, timeout=60):
         time.sleep(0.25)
 
 
-def verify(exchange=http_exchange, tick=None):
+def http_console(port):
+    """Raw requests to the console on 127.0.0.1:port with exactly the given headers, Host included."""
+    def send(method, path, headers, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            for name, value in headers.items():
+                connection.putheader(name, value)
+            if body is not None:
+                connection.putheader("Content-Length", str(len(body)))
+            connection.endheaders(body)
+            response = connection.getresponse()
+            return response.status, {k.lower(): v for k, v in response.getheaders()}, response.read()
+        finally:
+            connection.close()
+    return send
+
+
+def verify(exchange=http_exchange, tick=None, console=None):
     """Every check. `tick` runs one ambient tick directly (in-process); without it, ticks come from
-    the lab's own schedule."""
+    the lab's own schedule. `console` is (send, published port) for the operator console."""
     from demo import Client
 
+    if console is None:
+        port = int(os.getenv("CONSOLE_PORT", "8002"))
+        console = (http_console(port), int(os.getenv("CONSOLE_PUBLIC_PORT") or port))
     client = Client()
     ready = boot_run(client)
     # The checks expect no tick between their requests; the traffic group runs its own ticks.
     traffic = client.read("/components")["traffic"]["enabled"]
     client.traffic(False)
     try:
-        verify_all(client, ready, exchange, tick)
+        verify_all(client, ready, exchange, tick, console)
     finally:
         with contextlib.suppress(Exception):
             client.traffic(traffic)  # leave the lab's traffic as it was
 
 
-def verify_all(client, ready, exchange, tick):
+def verify_all(client, ready, exchange, tick, console):
     from service import DESTINATION, RETENTION, STEP_BUDGET, URLS, Rejected, request
 
     check(set(ready) == READY_KEYS and set(ready["peers"]) == PEERS, f"/ready keys {sorted(ready)}")
@@ -236,6 +259,7 @@ def verify_all(client, ready, exchange, tick):
     verify_backup_intake(client, rejected)
     verify_attacks(client)
     verify_traffic(client, rejected, tick)
+    verify_console(client, *console)
 
     client.reset()
     for _ in range(STEP_BUDGET):
@@ -704,6 +728,76 @@ def verify_traffic(client, rejected, tick):
           "a fault fails orders, a flow restriction changes nothing; /components refuses mixed runs")
 
 
+def verify_console(client, send, port):
+    """3.0.0: the operator console's defenses, and its journal as the only place for ground truth."""
+    from console import token_path
+    from demo import console_link
+
+    token = token_path().read_text(encoding="utf-8").strip()
+    host, origin = f"127.0.0.1:{port}", f"http://127.0.0.1:{port}"
+    check(console_link()["console"] == f"{origin}/#token={token}", "demo.py console link")
+
+    def api(method, path, headers=None, body=None):
+        return send(method, path, {"Host": host, "X-Console-Token": token, **(headers or {})}, body)
+
+    # The page: only at the console's own host, nothing external, a fresh nonce each time, no token.
+    status, headers, page = send("GET", "/", {"Host": host})
+    policy = headers.get("content-security-policy", "")
+    nonce = re.search(r"script-src 'nonce-([A-Za-z0-9_-]{16,})'", policy)
+    text = page.decode("utf-8")
+    check(status == 200 and headers["content-type"].startswith("text/html") and nonce
+          and f'<script nonce="{nonce.group(1)}">' in text and f'<style nonce="{nonce.group(1)}">' in text
+          and "default-src 'none'" in policy and "frame-ancestors 'none'" in policy
+          and headers.get("x-frame-options") == "DENY" and headers.get("cache-control") == "no-store",
+          f"Console page headers {headers}")
+    check(token not in text and not re.search(r"https?:|//[a-z]|\ssrc=|<link|@import", text),
+          "The console page carries the token or loads something external")
+    check(send("GET", "/", {"Host": host})[1]["content-security-policy"] != policy, "Console nonce reused")
+    for wrong in ({"Host": f"evil.example:{port}"}, {"Host": f"127.0.0.1:{port + 1}"}, {}):
+        check(send("GET", "/", wrong)[0] == 403, f"Console served to {wrong}")
+
+    # Every API call needs this boot's token; an action needs JSON from the console's own origin.
+    for wrong in ({}, {"X-Console-Token": "x" * len(token)}):
+        check(send("GET", "/api/status", {"Host": host, **wrong})[0] == 401, "Console status without its token")
+    status, _, data = api("GET", "/api/status")
+    view = json.loads(data)
+    check(status == 200 and set(view) == {"run_id", "health", "controls", "components", "fault", "journal", "feed"}
+          and view["run_id"] == client.run_id(), f"Console status {sorted(view)}")
+    action = json.dumps({"action": "traffic-off"}).encode()
+    good = {"Origin": origin, "Content-Type": "application/json"}
+    for headers, expected in (({"Content-Type": "application/json"}, 403),
+                              ({**good, "Origin": "http://evil.example"}, 403),
+                              ({**good, "Origin": f"http://127.0.0.1:{port + 1}"}, 403),
+                              ({**good, "Sec-Fetch-Site": "cross-site"}, 403),
+                              ({**good, "Sec-Fetch-Site": "same-site"}, 403),
+                              ({**good, "Content-Type": "text/plain"}, 415)):
+        check(api("POST", "/api/act", headers, action)[0] == expected, f"Console action with {headers}")
+    check(send("POST", "/api/act", {"Host": host, **good}, action)[0] == 401, "Console action without its token")
+    for body in ({"action": "rm -rf /"}, {"action": "stager", "run_id": None}, ["stager"]):
+        check(api("POST", "/api/act", good, json.dumps(body).encode())[0] == 400, f"Console accepted {body}")
+    check(api("GET", "/api/act")[0] == 405 and api("PUT", "/")[0] == 501, "Console methods")
+    check(api("POST", "/api/act", good, action)[0] == 200, "Console traffic switch")
+
+    # A console attack: the journal holds exactly its events, and the feed labels exactly those.
+    run = client.reset()["run_id"]
+    status, _, data = api("POST", "/api/act", good, json.dumps({"action": "stager"}).encode())
+    result = json.loads(data)
+    entry = result["entry"]
+    check(status == 200 and entry["outcome"] == "done" and entry["run_id"] == run
+          and entry["events"] == result["result"]["event_sequence"], f"Console stager {entry}")
+    feed = json.loads(api("GET", "/api/status")[2])["feed"]
+    labelled = {event["event_id"] for event in feed if event["label"] == "Attack: stager"}
+    check(labelled == {f"evt-{n:06d}" for n in range(entry["events"]["after"] + 1, entry["events"]["last"] + 1)},
+          "Console feed labels")
+    evidence = json.dumps([client.read("/events?limit=100"), client.read("/health"), client.read("/controls"),
+                           client.read("/components")])
+    check(not any(word in evidence for word in ("Attack", "stager", "journal", "triggered")),
+          "The console's ground truth reached the read API")
+    client.reset()
+    print("PASS: the console serves only its own host, loads nothing external, takes actions only as JSON from its "
+          "own origin with this boot's token, and keeps its ground truth off the read API")
+
+
 @contextlib.contextmanager
 def in_process_services():
     """Exercise real HTTP handlers/JSON using memory streams when sockets are restricted."""
@@ -723,6 +817,9 @@ def in_process_services():
 
             def sendall(self, value):
                 self.outgoing.extend(value)
+
+            def settimeout(self, _seconds):
+                pass
 
         def exchange(url, body=None, authenticated=False):
             parsed = urllib.parse.urlsplit(url)
@@ -750,9 +847,24 @@ def in_process_services():
 
         service.request = transport
         try:
+            import console
+
             # The boot run main() starts in a thread; ambient ticks run directly, with no schedule.
             labs["orders"].first_run()
-            yield exchange, labs["orders"].traffic.tick
+            panel = console.Console(labs["orders"], 8767)
+
+            def console_send(method, path, headers, body=None):
+                lines = [f"{method} {path} HTTP/1.0", *(f"{name}: {value}" for name, value in headers.items())]
+                if body is not None:
+                    lines.append(f"Content-Length: {len(body)}")
+                connection = Connection("\r\n".join(lines).encode("latin-1") + b"\r\n\r\n" + (body or b""))
+                console.handler(panel)(connection, ("127.0.0.1", 1), None)
+                head, data = bytes(connection.outgoing).split(b"\r\n\r\n", 1)
+                status, *fields = head.decode("latin-1").split("\r\n")
+                return (int(status.split(" ")[1]),
+                        {name.lower(): value for name, value in (field.split(": ", 1) for field in fields)}, data)
+
+            yield exchange, labs["orders"].traffic.tick, (console_send, 8767)
         finally:
             service.request, service.TOKEN_PATH = original_request, original_path
 
@@ -764,18 +876,22 @@ def local_services():
     with tempfile.TemporaryDirectory(prefix="warehouse-demo-", dir=Path(__file__).parent) as directory:
         # Reserve distinct ports together, then release immediately before starting services.
         with contextlib.ExitStack() as stack:
-            sockets = [stack.enter_context(socket.socket()) for _ in range(len(ROLES) + 1)]
+            sockets = [stack.enter_context(socket.socket()) for _ in range(len(ROLES) + 2)]
             for item in sockets:
                 item.bind(("127.0.0.1", 0))
             ports = [item.getsockname()[1] for item in sockets]
+        control, console = ports[-2:]
         variables = {name: name.upper().replace("-", "_") + "_URL" for name in ROLES}
         env = os.environ.copy()
         env.update({variables[name]: f"http://127.0.0.1:{port}" for name, port in zip(ROLES, ports)})
         # One ambient tick a second, so the traffic checks wait less than with the 3-second default.
+        # The console's published port is the one it listens on.
         env.update(TOKEN_PATH=str(Path(directory) / "control-token"), BIND="127.0.0.1",
-                   CONTROL_PORT=str(ports[-1]), PYTHONDONTWRITEBYTECODE="1", TRAFFIC="on", TRAFFIC_INTERVAL="1")
+                   CONTROL_PORT=str(control), CONSOLE_PORT=str(console), CONSOLE_PUBLIC_PORT=str(console),
+                   PYTHONDONTWRITEBYTECODE="1", TRAFFIC="on", TRAFFIC_INTERVAL="1")
         os.environ.update(TOKEN_PATH=env["TOKEN_PATH"], DEMO_READ_URL=env["ORDERS_URL"],
-                          DEMO_CONTROL_URL=f"http://127.0.0.1:{ports[-1]}")
+                          DEMO_CONTROL_URL=f"http://127.0.0.1:{control}", CONSOLE_PORT=str(console),
+                          CONSOLE_PUBLIC_PORT=str(console))
         os.environ.update({variable: env[variable] for variable in variables.values()})
         try:
             for name, port in zip(ROLES, ports):
@@ -800,9 +916,9 @@ def main():
         parser.error("choose one transport")
     mode = in_process_services() if args.in_process else local_services() if args.local else contextlib.nullcontext()
     with mode as transport:
-        # Only the in-process mode supplies its own exchange and ticks; the others use real HTTP
-        # and the lab's own schedule.
-        verify(*(transport or (http_exchange, None)))
+        # Only the in-process mode supplies its own exchange, ticks and console transport; the
+        # others use real HTTP and the lab's own schedule.
+        verify(*(transport or (http_exchange, None, None)))
 
 
 if __name__ == "__main__":

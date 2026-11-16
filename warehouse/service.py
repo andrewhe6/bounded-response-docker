@@ -693,6 +693,13 @@ def main():
     if role == "orders":
         control = ThreadingHTTPServer((address, int(os.getenv("CONTROL_PORT", "8001"))), handler(lab, True))
         threading.Thread(target=control.serve_forever, daemon=True).start()
+        # 3.0.0: the operator console, on its own listener and outside the API contract. Its Host
+        # and Origin checks expect the published port: CONSOLE_PUBLIC_PORT, else the listening one.
+        import console
+        port = os.getenv("CONSOLE_PORT", "8002")
+        panel = console.Console(lab, int(os.getenv("CONSOLE_PUBLIC_PORT") or port))
+        listener = ThreadingHTTPServer((address, int(port)), console.handler(panel))
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
         # 3.0.0: a run of its own once every peer answers, then the ambient traffic.
         threading.Thread(target=lab.boot, name="boot", daemon=True).start()
     server = ThreadingHTTPServer((address, int(os.getenv("PORT", "8000"))), handler(lab))

@@ -1,4 +1,5 @@
-"""Trusted operator CLI. Run inside orders; credentials never appear in output."""
+"""Trusted operator CLI. Run inside orders. The control credential never appears in output; `console`
+prints the operator console's link, which carries that console's own per-boot token."""
 import argparse
 import json
 import os
@@ -133,6 +134,20 @@ class Client:
         return {**run, "steps": steps}
 
 
+def console_link():
+    """The operator console's link for this lab boot (3.0.0). Its token rides in the URL fragment,
+    which a browser never sends, and the console rotates it whenever the coordinator restarts."""
+    import service
+
+    path = service.TOKEN_PATH.with_name("console-token")
+    if not path.exists():
+        raise SystemExit("The console has no token yet: start the lab first (docker compose up -d --wait)")
+    port = os.getenv("CONSOLE_PUBLIC_PORT", "8767")
+    return {"console": f"http://127.0.0.1:{port}/#token={path.read_text(encoding='utf-8').strip()}",
+            "note": "Open it in a browser on this computer. It works until the lab restarts; "
+                    "it carries the console's token, so don't share it."}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -156,6 +171,7 @@ def main():
     attack.add_argument("kind", choices=tuple(ATTACKS))
     fault = commands.add_parser("fault")
     fault.add_argument("operation", choices=("arm_after_action", "clear"))
+    commands.add_parser("console", help="print this lab boot's link to the operator console")
     args = parser.parse_args()
     try:
         result = run(parser, args)
@@ -188,6 +204,8 @@ def run(parser, args):
         result = client.read(f"/events?limit={args.limit}")
     elif args.command in ("health", "rules", "controls", "components"):
         result = client.read("/" + args.command)
+    elif args.command == "console":
+        result = console_link()
     else:
         result = getattr(client, args.command)()
     return result
