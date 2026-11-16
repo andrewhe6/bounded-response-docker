@@ -1,6 +1,6 @@
 # Warehouse lab API, version 3
 
-**Status: version 3.0.0, 2026-11-15, to be released as `warehouse-v3.0.0`.** Version 3 makes the
+**Status: version 3.0.0, 2026-11-15, released as `warehouse-v3.0.0` on 2026-11-16.** Version 3 makes the
 lab a living system (decision D9 in the agent repository's plan): normal business traffic runs on
 its own from the moment the lab starts, three more services take part in it, a second external
 destination and a second workstation join the first, and three new attack activities give each

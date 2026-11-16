@@ -3,7 +3,7 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
-## warehouse-v3.0.0 (2026-11-15, to be tagged)
+## warehouse-v3.0.0 (2026-11-16)
 
 API version 3.0.0, a MAJOR release: `/ready`'s `peers` gains services. The lab becomes a living
 system: business traffic runs by itself, and three new attacks give each containment a case where
