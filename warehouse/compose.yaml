@@ -19,6 +19,10 @@ services:
     <<: *common
     environment:
       ROLE: orders
+      # Ambient business traffic (3.0.0): on at boot unless TRAFFIC=off, one tick every
+      # TRAFFIC_INTERVAL seconds (1-60).
+      TRAFFIC: ${TRAFFIC:-on}
+      TRAFFIC_INTERVAL: ${TRAFFIC_INTERVAL:-3}
       # The console's host port, which its Host and Origin checks expect (3.0.0).
       CONSOLE_PUBLIC_PORT: ${LAB_CONSOLE_PORT:-8767}
       WORKSTATION_URL: http://workstation:8000

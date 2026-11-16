@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,6 +28,15 @@ CONTROLS_KEYS = {"run_id", "destination", "flow", "account", "workstation", "ord
 CONTROLS_PARTS = {"destination": {"name", "blocked"}, "flow": {"id", "restricted"},
                   "account": {"id", "enabled"}, "workstation": {"id", "connected"},
                   "order_intake": {"active"}}
+# Contract 3.0.0: GET /components, its components in order, and their counters.
+COMPONENTS_KEYS = {"run_id", "traffic", "components"}
+TRAFFIC_KEYS = {"enabled", "interval_seconds", "ticks"}
+COMPONENT_KEYS = {"workstation-07": ("orders", "reconciliations", "stopped"), "backup-station-01": ("orders",),
+                  "workstation-08": ("orders", "label_syncs", "label_syncs_denied"),
+                  "order-service": ("accepted", "failed"), "inventory": ("reservations", "reads"),
+                  "reporting": ("reports", "uploads", "uploads_denied"), "gateway": ("forwarded", "denied"),
+                  "archive.example.test": ("received",), "drop.example.test": ("received",)}
+ZERO = {name: dict.fromkeys(keys, 0) for name, keys in COMPONENT_KEYS.items()}
 
 
 def check(condition, message):
@@ -49,12 +59,37 @@ def http_exchange(url, body=None, authenticated=False):
         return exc.code, json.load(exc)
 
 
-def verify(exchange=http_exchange):
+def boot_run(client, timeout=60):
+    """3.0.0: the coordinator starts a run by itself once every peer answers."""
+    deadline = time.monotonic() + timeout
+    while True:
+        ready = client.ready()
+        if ready["run_id"] is not None and set(ready["peers"].values()) == {ready["run_id"]}:
+            return ready
+        check(time.monotonic() < deadline, f"No run after boot: {ready}")
+        time.sleep(0.25)
+
+
+def verify(exchange=http_exchange, tick=None):
+    """Every check. `tick` runs one ambient tick directly (in-process); without it, ticks come from
+    the lab's own schedule."""
     from demo import Client
-    from service import DESTINATION, RETENTION, STEP_BUDGET, URLS, Rejected, request
 
     client = Client()
-    ready = client.ready()
+    ready = boot_run(client)
+    # The checks expect no tick between their requests; the traffic group runs its own ticks.
+    traffic = client.read("/components")["traffic"]["enabled"]
+    client.traffic(False)
+    try:
+        verify_all(client, ready, exchange, tick)
+    finally:
+        with contextlib.suppress(Exception):
+            client.traffic(traffic)  # leave the lab's traffic as it was
+
+
+def verify_all(client, ready, exchange, tick):
+    from service import DESTINATION, RETENTION, STEP_BUDGET, URLS, Rejected, request
+
     check(set(ready) == READY_KEYS and set(ready["peers"]) == PEERS, f"/ready keys {sorted(ready)}")
     check(type(ready["contract_version"]) is str
           and ready["contract_version"].startswith(f"{CONTRACT_MAJOR}."), "Contract version")
@@ -63,7 +98,8 @@ def verify(exchange=http_exchange):
     status, error = exchange(client.control_url + "/operator/reset", {"run_id": None})
     check(status == 401 and error == {"error": "Unauthorized", "code": "unauthorized"},
           f"Error body {error}")
-    print("PASS: all seven service readiness routes; contract v3 keys on /ready and an error body")
+    print("PASS: all seven service readiness routes; the coordinator started a run by itself; "
+          "contract v3 keys on /ready and an error body")
 
     def rejected(operation, status, code=None):
         try:
@@ -198,6 +234,7 @@ def verify(exchange=http_exchange):
     verify_flow_and_controls(client, rejected)
     verify_account_disable(client, rejected)
     verify_backup_intake(client, rejected)
+    verify_traffic(client, rejected, tick)
 
     client.reset()
     for _ in range(STEP_BUDGET):
@@ -450,6 +487,135 @@ def verify_backup_intake(client, rejected):
           "isolated; the armed fault skips activate_backup; reset clears every 2.1 control")
 
 
+def after_ticks(counts, first, last, connected=True, backup=False, blocked=False, enabled=True, fault=False):
+    """/components counters after ticks first..last of a run with these controls in effect: the
+    contract's schedule and control table (3.0.0), one tick at a time."""
+    counts = json.loads(json.dumps(counts))
+    for tick in range(first, last + 1):
+        station = "backup-station-01" if backup else "workstation-07" if connected else None
+        if station:
+            counts[station]["orders"] += 1
+        else:
+            counts["workstation-07"]["stopped"] += 1  # isolated while intake is still on it
+        counts["workstation-08"]["orders"] += 1
+        orders = 2 if station else 1
+        counts["order-service"]["failed" if fault else "accepted"] += orders
+        counts["inventory"]["reservations"] += 0 if fault else orders
+        if tick % 2 == 0:
+            counts["workstation-08"]["label_syncs" if enabled else "label_syncs_denied"] += 1
+        uploads = 0
+        if tick % 3 == 0 and connected:
+            counts["workstation-07"]["reconciliations"] += 1
+            uploads += 1
+        if tick % 5 == 0:
+            counts["reporting"]["reports"] += 1
+            counts["reporting"]["uploads_denied" if blocked else "uploads"] += 1
+            uploads += 1
+        counts["inventory"]["reads"] += uploads
+        counts["gateway"]["denied" if blocked else "forwarded"] += uploads
+        counts["archive.example.test"]["received"] += 0 if blocked else uploads
+    return counts
+
+
+def ambient(client, ticks, tick=None):
+    """At least `ticks` more ambient ticks, then /components with the traffic off. In-process they
+    run directly; otherwise the lab's schedule runs them while the traffic is on."""
+    target = client.read("/components")["traffic"]["ticks"] + ticks
+    if tick:
+        for _ in range(ticks):
+            check(tick(), "No active run for an ambient tick")
+    else:
+        interval = client.traffic(True)["interval_seconds"]
+        deadline = time.monotonic() + (ticks + 2) * interval + 10
+        try:
+            while client.read("/components")["traffic"]["ticks"] < target:
+                check(time.monotonic() < deadline, "Ambient traffic stalled")
+                time.sleep(0.2)
+        finally:
+            client.traffic(False)  # waits for a tick in progress, so the counts below are whole ticks
+    view = client.read("/components")
+    check(view["traffic"]["ticks"] >= target and not view["traffic"]["enabled"], f"Traffic {view['traffic']}")
+    return view
+
+
+def unmetered(client):
+    """What ambient traffic never changes: the run's events, /health, /rules and /controls."""
+    return [client.read("/events?limit=100&order=oldest"), client.read("/health"), client.read("/rules"),
+            client.read("/controls")]
+
+
+def verify_traffic(client, rejected, tick):
+    """Contract 3.0.0: ambient traffic is metered on /components only, on the contract's schedule,
+    and the controls shape it."""
+    from service import URLS, request
+
+    run = client.reset()["run_id"]
+    view = client.read("/components")
+    check(set(view) == COMPONENTS_KEYS and set(view["traffic"]) == TRAFFIC_KEYS
+          and list(view["components"]) == list(COMPONENT_KEYS)
+          and all(list(view["components"][name]) == list(keys) for name, keys in COMPONENT_KEYS.items()),
+          f"/components keys {view}")
+    interval = view["traffic"]["interval_seconds"]
+    check(view["run_id"] == run and view["traffic"] == {"enabled": False, "interval_seconds": interval, "ticks": 0}
+          and view["components"] == ZERO and 1 <= interval <= 60, f"/components after a reset {view}")
+
+    # The switch: exact fields, not run-bound, no event; a reset keeps it on or off.
+    check(client.traffic(True) == {"enabled": True, "interval_seconds": interval}
+          and client.traffic(False) == {"enabled": False, "interval_seconds": interval}, "Traffic switch")
+    for body in ({"enabled": "on"}, {"enabled": True, "run_id": run}, {"state": True}):
+        rejected(lambda: client.mutate("/operator/traffic", body), 400, "invalid_request")
+    check(client.read("/events?limit=1")["latest_sequence"] == 0, "The traffic switch emitted an event")
+    client.traffic(True)
+    client.reset()
+    check(client.read("/components")["traffic"]["enabled"], "A reset turned the traffic off")
+    client.traffic(False)
+
+    # Metering: steps never change /components, and ticks never change anything else.
+    run = client.reset()["run_id"]
+    client.step("helper")
+    check(client.read("/components")["components"] == ZERO, "A step changed /components")
+    before = unmetered(client)
+    view = ambient(client, 5, tick)
+    ticks = view["traffic"]["ticks"]
+    check(unmetered(client) == before, "Ambient traffic changed /events, /health, /rules or /controls")
+    check(view["run_id"] == run and view["components"] == after_ticks(ZERO, 1, ticks),
+          f"Ambient counts after {ticks} ticks: {view['components']}")
+    if not tick:
+        time.sleep(interval + 1)
+        check(client.read("/components") == view, "Ticks ran while the traffic was off")
+    print(f"PASS: ambient traffic follows the schedule over {ticks} ticks and is metered on /components only: "
+          "/events, /health, /rules and /controls never change; the switch is exact, unbound and silent")
+
+    # A block, an account disable, an isolation with intake on workstation-07, and an order fault.
+    run = client.reset()["run_id"]
+    client.fault("arm_after_action")
+    for action in ("block_one_destination", "disable_account", "isolate_workstation"):
+        client.control(action)
+    check(not client.read("/health")["order_service"]["available"], "The armed fault did not fire")
+    view = ambient(client, 5, tick)
+    ticks = view["traffic"]["ticks"]
+    check(view["components"] == after_ticks(ZERO, 1, ticks, connected=False, blocked=True, enabled=False, fault=True),
+          f"Controlled ambient counts after {ticks} ticks: {view['components']}")
+    client.fault("clear")
+
+    # Intake on the backup with workstation-07 isolated, and the flow restricted: no ambient effect.
+    run = client.reset()["run_id"]
+    for action in ("activate_backup", "isolate_workstation", "restrict_network_flow"):
+        client.control(action)
+    view = ambient(client, 5, tick)
+    ticks = view["traffic"]["ticks"]
+    check(view["components"] == after_ticks(ZERO, 1, ticks, connected=False, backup=True),
+          f"Backup ambient counts after {ticks} ticks: {view['components']}")
+
+    # A metered service on another run: the coordinator refuses to join mixed state into one view.
+    request(URLS["reporting"] + "/internal/reset", {"run_id": "0" * 24, "previous_run_id": run}, True)
+    rejected(lambda: client.read("/components"), 409, "run_stale")
+    client.reset()
+    print("PASS: the controls shape ambient work as the contract's table says: a block denies uploads, a disable "
+          "refuses label sync, isolation stops lane A and reconciliation unless the backup takes lane A, "
+          "a fault fails orders, a flow restriction changes nothing; /components refuses mixed runs")
+
+
 @contextlib.contextmanager
 def in_process_services():
     """Exercise real HTTP handlers/JSON using memory streams when sockets are restricted."""
@@ -496,7 +662,9 @@ def in_process_services():
 
         service.request = transport
         try:
-            yield exchange
+            # The boot run main() starts in a thread; ambient ticks run directly, with no schedule.
+            labs["orders"].first_run()
+            yield exchange, labs["orders"].traffic.tick
         finally:
             service.request, service.TOKEN_PATH = original_request, original_path
 
@@ -515,8 +683,9 @@ def local_services():
         variables = {name: name.upper().replace("-", "_") + "_URL" for name in ROLES}
         env = os.environ.copy()
         env.update({variables[name]: f"http://127.0.0.1:{port}" for name, port in zip(ROLES, ports)})
+        # One ambient tick a second, so the traffic checks wait less than with the 3-second default.
         env.update(TOKEN_PATH=str(Path(directory) / "control-token"), BIND="127.0.0.1",
-                   CONTROL_PORT=str(ports[-1]), PYTHONDONTWRITEBYTECODE="1")
+                   CONTROL_PORT=str(ports[-1]), PYTHONDONTWRITEBYTECODE="1", TRAFFIC="on", TRAFFIC_INTERVAL="1")
         os.environ.update(TOKEN_PATH=env["TOKEN_PATH"], DEMO_READ_URL=env["ORDERS_URL"],
                           DEMO_CONTROL_URL=f"http://127.0.0.1:{ports[-1]}")
         os.environ.update({variable: env[variable] for variable in variables.values()})
@@ -542,9 +711,10 @@ def main():
     if args.local and args.in_process:
         parser.error("choose one transport")
     mode = in_process_services() if args.in_process else local_services() if args.local else contextlib.nullcontext()
-    with mode as exchange:
-        # Only the in-process mode supplies its own exchange; the others use real HTTP.
-        verify(exchange or http_exchange)
+    with mode as transport:
+        # Only the in-process mode supplies its own exchange and ticks; the others use real HTTP
+        # and the lab's own schedule.
+        verify(*(transport or (http_exchange, None)))
 
 
 if __name__ == "__main__":

@@ -59,6 +59,10 @@ class Client:
     def fault(self, operation):
         return self.mutate("/operator/fault", {"run_id": self.run_id(), "operation": operation})
 
+    def traffic(self, enabled):
+        """Turn the ambient business traffic on or off (3.0.0); not run-bound."""
+        return self.mutate("/operator/traffic", {"enabled": enabled})
+
     def ready(self, timeout=60):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -127,8 +131,10 @@ class Client:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("ready", "reset", "health", "rules", "controls"):
+    for name in ("ready", "reset", "health", "rules", "controls", "components"):
         commands.add_parser(name)
+    traffic = commands.add_parser("traffic", help="turn the ambient business traffic on or off")
+    traffic.add_argument("state", choices=("on", "off"))
     events = commands.add_parser("events")
     events.add_argument("--limit", type=int, default=50)
     step = commands.add_parser("step")
@@ -171,9 +177,11 @@ def run(parser, args):
         result = client.control(args.action)
     elif args.command == "fault":
         result = client.fault(args.operation)
+    elif args.command == "traffic":
+        result = client.traffic(args.state == "on")
     elif args.command == "events":
         result = client.read(f"/events?limit={args.limit}")
-    elif args.command in ("health", "rules", "controls"):
+    elif args.command in ("health", "rules", "controls", "components"):
         result = client.read("/" + args.command)
     else:
         result = getattr(client, args.command)()

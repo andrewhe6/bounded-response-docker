@@ -2,18 +2,21 @@
 
 Each follows the coordinator's run like the version 2 peers: the coordinator resets it with a new
 run ID, and every internal request must name that run. They hold no credential beyond the shared
-peer token, and run no shell, arbitrary URL or agent logic.
+peer token, and run no shell, arbitrary URL or agent logic. Their ambient work is metered on
+GET /components (traffic.py) and never logged.
 
 - `workstation-08` is order-intake lane B, and runs a legitimate label sync as
   svc-warehouse-helper, so disabling that account has a business cost.
-- `inventory` is the stock database.
+- `inventory` is the stock database: it reserves stock for accepted ambient orders and serves
+  stock reads.
 - `reporting` builds periodic reports and uploads them to the archive through the gateway.
 """
 from __future__ import annotations
 
 import threading
 
-from service import ACCOUNT, Rejected, exact, require
+import service
+from service import ACCOUNT, LABEL_SYNC_EVERY, LANE_B, REPORT_EVERY, Rejected, exact, require
 
 
 class Peer:
@@ -26,7 +29,8 @@ class Peer:
         self.clear()
 
     def clear(self) -> None:
-        """Every piece of state back to a new run's values."""
+        """Every counter and every piece of state back to a new run's values."""
+        self.counters: dict[str, int] = {}
 
     def current(self, body: dict) -> None:
         require(self.active and body.get("run_id") == self.run_id,
@@ -37,6 +41,9 @@ class Peer:
         with self.lock:
             if path == "/ready":
                 return {"ready": True, "service": self.role, "run_id": self.run_id}
+            if path == "/components":
+                # This service's own ambient counters; the coordinator joins them.
+                return {"run_id": self.run_id, self.role: dict(self.counters)}
             return self.read(path)
 
     def read(self, path: str) -> dict:
@@ -60,11 +67,19 @@ class Peer:
         raise Rejected(404, "Unknown internal route")
 
 
+def ticked(body: dict) -> int:
+    """The tick number of an ambient request: {"run_id", "tick"}, tick >= 1."""
+    exact(body, ["run_id", "tick"])
+    require(type(body["tick"]) is int and body["tick"] >= 1)
+    return body["tick"]
+
+
 class Station08(Peer):
     """workstation-08: order-intake lane B, and label sync as svc-warehouse-helper (3.0.0)."""
 
     def clear(self) -> None:
         self.account_enabled = True  # the coordinator's account state, as last propagated
+        self.counters = {"orders": 0, "label_syncs": 0, "label_syncs_denied": 0}
 
     def read(self, path: str) -> dict:
         if path == "/health":
@@ -78,15 +93,52 @@ class Station08(Peer):
             require(type(body["enabled"]) is bool)
             self.account_enabled = body["enabled"]
             return {"run_id": self.run_id, "account": {"id": ACCOUNT, "enabled": self.account_enabled}}
+        if path == "/internal/ambient":
+            tick = ticked(body)
+            # Lane B: one order every tick.
+            self.counters["orders"] += 1
+            service.request(service.URLS["orders"] + "/internal/intake",
+                            {"run_id": self.run_id, "station": LANE_B}, True)
+            if tick % LABEL_SYNC_EVERY == 0:
+                # The label sync runs as svc-warehouse-helper, so it is refused while that is disabled.
+                self.counters["label_syncs" if self.account_enabled else "label_syncs_denied"] += 1
+            return {"run_id": self.run_id}
         raise Rejected(404, "Unknown internal route")
 
 
 class Inventory(Peer):
     """The stock database (3.0.0)."""
 
+    def clear(self) -> None:
+        self.counters = {"reservations": 0, "reads": 0}
+
+    def handle(self, path: str, body: dict) -> dict:
+        if path in ("/internal/reserve", "/internal/read"):
+            # Ambient: stock reserved for an accepted order, or read by reconciliation or reporting.
+            exact(body, ["run_id"])
+            self.counters["reservations" if path == "/internal/reserve" else "reads"] += 1
+            return {"run_id": self.run_id}
+        raise Rejected(404, "Unknown internal route")
+
 
 class Reporting(Peer):
     """Builds periodic reports and uploads them to the archive through the gateway (3.0.0)."""
+
+    def clear(self) -> None:
+        self.counters = {"reports": 0, "uploads": 0, "uploads_denied": 0}
+
+    def handle(self, path: str, body: dict) -> dict:
+        if path == "/internal/ambient":
+            if ticked(body) % REPORT_EVERY == 0:
+                # A report from a stock read, uploaded to the archive through the gateway.
+                service.request(service.URLS["inventory"] + "/internal/read", {"run_id": self.run_id}, True)
+                self.counters["reports"] += 1
+                outcome = service.request(service.URLS["gateway"] + "/internal/upload", {
+                    "run_id": self.run_id, "process": "report-uploader"}, True)["outcome"]
+                if outcome != "failed":
+                    self.counters["uploads" if outcome == "observed" else "uploads_denied"] += 1
+            return {"run_id": self.run_id}
+        raise Rejected(404, "Unknown internal route")
 
 
 ROLES = {"workstation-08": Station08, "inventory": Inventory, "reporting": Reporting}
