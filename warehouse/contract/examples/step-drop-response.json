@@ -1,0 +1,11 @@
+{
+  "run_id": "8936cde62ffdd3c42f0b2632",
+  "orders_accepted": 2,
+  "requests": [
+    "observed"
+  ],
+  "event_sequence": {
+    "after": 0,
+    "last": 7
+  }
+}

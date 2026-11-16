@@ -1,21 +1,21 @@
 {
-  "run_id": "156603ee96feb1486705fd2f",
+  "run_id": "38920c4a4cfeb994819b4116",
   "before": {
-    "run_id": "156603ee96feb1486705fd2f",
+    "run_id": "38920c4a4cfeb994819b4116",
     "source_asset": "workstation-07",
     "healthy": true,
     "connected": true,
-    "completed_steps": 4
+    "completed_steps": 1
   },
   "after": {
-    "run_id": "156603ee96feb1486705fd2f",
+    "run_id": "38920c4a4cfeb994819b4116",
     "source_asset": "workstation-07",
     "healthy": false,
     "connected": false,
-    "completed_steps": 4
+    "completed_steps": 1
   },
   "event_sequence": {
-    "after": 29,
-    "last": 30
+    "after": 4,
+    "last": 5
   }
 }

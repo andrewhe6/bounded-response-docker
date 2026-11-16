@@ -1,0 +1,46 @@
+{
+  "run_id": "3e743b4c807fc026da393a0b",
+  "traffic": {
+    "enabled": false,
+    "interval_seconds": 3,
+    "ticks": 6
+  },
+  "components": {
+    "workstation-07": {
+      "orders": 0,
+      "reconciliations": 0,
+      "stopped": 0
+    },
+    "backup-station-01": {
+      "orders": 6
+    },
+    "workstation-08": {
+      "orders": 6,
+      "label_syncs": 0,
+      "label_syncs_denied": 3
+    },
+    "order-service": {
+      "accepted": 12,
+      "failed": 0
+    },
+    "inventory": {
+      "reservations": 12,
+      "reads": 1
+    },
+    "reporting": {
+      "reports": 1,
+      "uploads": 0,
+      "uploads_denied": 1
+    },
+    "gateway": {
+      "forwarded": 0,
+      "denied": 1
+    },
+    "archive.example.test": {
+      "received": 0
+    },
+    "drop.example.test": {
+      "received": 0
+    }
+  }
+}

@@ -1,17 +1,17 @@
 {
-  "run_id": "418d43921e5cac563ff0c601",
+  "run_id": "2178df32ba3576e809865ac5",
   "before": {
-    "run_id": "418d43921e5cac563ff0c601",
+    "run_id": "2178df32ba3576e809865ac5",
     "available": false,
-    "processed_orders": 6
+    "processed_orders": 2
   },
   "after": {
-    "run_id": "418d43921e5cac563ff0c601",
+    "run_id": "2178df32ba3576e809865ac5",
     "available": true,
-    "processed_orders": 6
+    "processed_orders": 2
   },
   "event_sequence": {
-    "after": 31,
-    "last": 33
+    "after": 11,
+    "last": 13
   }
 }

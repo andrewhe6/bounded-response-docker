@@ -208,5 +208,47 @@
       "error": "Primary intake is isolated",
       "code": "conflict"
     }
+  },
+  "restart_running": {
+    "status": 409,
+    "body": {
+      "error": "The order service is running",
+      "code": "conflict"
+    }
+  },
+  "unknown_activity": {
+    "status": 400,
+    "body": {
+      "error": "Invalid request",
+      "code": "invalid_request"
+    }
+  },
+  "events_order_unknown": {
+    "status": 400,
+    "body": {
+      "error": "Invalid event order",
+      "code": "invalid_request"
+    }
+  },
+  "traffic_not_boolean": {
+    "status": 400,
+    "body": {
+      "error": "Invalid request",
+      "code": "invalid_request"
+    }
+  },
+  "traffic_extra_field": {
+    "status": 400,
+    "body": {
+      "error": "Unexpected or missing fields",
+      "code": "invalid_request"
+    }
+  },
+  "components_mixed_runs": {
+    "status": 409,
+    "body": {
+      "error": "Run is stale or reset is incomplete",
+      "code": "run_stale"
+    }
   }
 }

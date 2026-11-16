@@ -89,7 +89,7 @@ loopback.
 | --- | --- | --- | --- | --- |
 | Read | 8000 | `127.0.0.1:8765` | `GET` read routes | None |
 | Control | 8001 | `127.0.0.1:8766` | `POST` control and operator routes | Bearer token |
-| Console | 8002 | `127.0.0.1:8767` | The operator console (3.0.0) | Per-boot console token; not part of this contract |
+| Console | 8002 | `127.0.0.1:8767`, or `LAB_CONSOLE_PORT` | The operator console (3.0.0) | Per-boot console token; not part of this contract |
 
 The read listener also accepts `POST /internal/*` peer routes with the same token. Those routes
 are how the services talk to each other. They are **not part of this contract**, and the agent never
@@ -142,7 +142,8 @@ instead (`503 "Peer unavailable"`). A peer that restarted still answers, but it 
 `null` and every peer's run ID equals it.
 
 **Boot (3.0.0).** At boot the coordinator waits until every peer answers, starts a run, and starts
-the ambient traffic (unless the container's `TRAFFIC` environment variable is `off`).
+the ambient traffic (unless the container's `TRAFFIC` environment variable is `off`). Its
+`TRAFFIC_INTERVAL` variable sets `interval_seconds`, 1–60, default 3.
 
 ### `GET /health`
 
@@ -461,14 +462,34 @@ destination` (400, `invalid_request`) and `Unknown internal route` (404, `not_fo
 | [operator.schema.json](schemas/operator.schema.json) | `/operator/*` requests and responses |
 | [error.schema.json](schemas/error.schema.json) | Every JSON error body |
 
-The examples in [examples/](examples/) are captured from the lab; the version 3 captures are listed
-in the [validation record](#validation-record).
+Every example in [examples/](examples/) is a live capture from the 3.0.0 lab in Docker, 2026-11-15.
+Files named after evidence W01 and W06 repeat those evidence sequences on version 3; they are no
+longer copies of the evidence.
+
+| Example | Captured from |
+| --- | --- |
+| `ready.json`, `health-w01-initial.json`, `rules-w01-initial.json`, `events-w01-initial.json`, `components-w01-initial.json` | A normal run like evidence W01 (three `orders` steps), then six ambient ticks |
+| `control-block-response.json`, `rules-w06-after-block.json`, `step-helper-denied-response.json`, `health-w06-after-block-probe.json`, `events-w06-after-unblock-probe.json` | The sequence of evidence W06: a helper step, a block, a denied probe, an unblock and a delivered probe |
+| `control-isolate-response.json`, `health-workstation-isolated.json` | An orders step, then an isolation |
+| `health-workstation-unreachable.json` | `/health` with the `workstation` container stopped |
+| `control-restrict-response.json`, `controls-flow-restricted.json`, `step-reconcile-response.json`, `events-flow-restricted.json` | A helper step, the flow restriction, a denied helper step and a delivered reconcile step |
+| `control-disable-response.json`, `step-helper-account-disabled-response.json`, `events-account-disabled.json` | A helper step, the account disable and a refused helper step |
+| `control-backup-response.json`, `step-helper-backup-isolated-response.json`, `health-backup-isolated.json`, `controls-backup-isolated.json`, `events-backup-isolated.json` | An orders step, the backup intake, an isolation, a helper step with orders from the backup, and a refused `restore_primary` |
+| `control-restart-response.json` | An armed fault, a flow restriction that fires it, the reversal, and the repair |
+| `step-stager-response.json`, `events-stager.json`, and the same for `drop` and `compromise` | Each 3.0.0 attack activity in a run of its own, with no control in effect |
+| `components-controlled.json` | Six ambient ticks with the backup intake, an isolation, a block and an account disable in effect |
+| `traffic-response.json` | `POST /operator/traffic` with `{"enabled": true}` |
+| `events-every-event-type.json` | One run of 79 events with every event variant except the gateway's `failed` connection: each activity, the change record, each control and its reversal around a probe, the backup intake, a fired fault with failed orders, and the repair |
+| `errors.json` | 35 error bodies: version 2's 29, recaptured byte for byte, and `unknown_activity`, `events_order_unknown`, `restart_running`, `traffic_not_boolean`, `traffic_extra_field` and `components_mixed_runs`. The four chain errors come from the gateway stopped, then restarted |
+
+`/components` examples were read after the traffic was switched off, so each holds whole ticks and
+shows `"enabled": false`.
 
 ## Version history
 
 | Version | Release | What it added |
 | --- | --- | --- |
-| 3.0.0 | `warehouse-v3.0.0` | This document |
+| 3.0.0 | `warehouse-v3.0.0` | `workstation-08`, `inventory` and `reporting`; a run at boot; ambient traffic metered on `GET /components`; `/operator/traffic`; the `stager`, `drop` and `compromise` activities; a run of 120 steps and 240 itemized orders |
 | 2.2.0 | `warehouse-v2.2.0` | `restart_order_service`; `/events?order=oldest` paging; a run of 1,024 events, 60 steps and 120 orders |
 | 2.1.0 | `warehouse-v2.1.0` | `GET /controls`; the flow restriction, the account disable and the backup intake, each with its reversal; the `reconcile` activity |
 | 2.0.0 | `warehouse-v2.0.0` | `contract_version` and `peers` on `/ready`; `event_sequence` on control and step responses; error `code`, `peer` and `cause` |
@@ -476,4 +497,30 @@ in the [validation record](#validation-record).
 
 ## Validation record
 
-**Version 3.0.0 (2026-11-15).** Recorded with the release's live captures.
+**Version 3.0.0 (2026-11-15).** The lab was built from this release's files and run in Docker
+Desktop 29.7.2 (Compose v5.3.1) on Windows 11, with the console on `LAB_CONSOLE_PORT=8768` because
+another program held 8767 on that computer. A script drove the routes from inside the `orders`
+container, so the credential never left it, and switched the traffic off around each `/components`
+read; between its phases the `external`, `workstation` and `gateway` containers were stopped in
+turn for the failure cases. The results were validated on the host with Python's `jsonschema`
+4.26.0 (Draft 2020-12). All of the following validated against these schemas:
+
+- the 36 example files, 70 bodies in all, each a live 3.0.0 capture;
+- 34 more live responses: every control and its reversal, steps under each control including the
+  three new activities on an isolated workstation, a fault armed, fired and cleared, `/ready` with
+  `reporting` on another run and with a restarted gateway, `/health` after 120 steps, an
+  `order=oldest` page, and a helper step with the receiver stopped;
+- 22 request bodies: the eleven `/control` pairs, the seven step activities, and the traffic,
+  reset, authorize and fault requests;
+- 274 events in 33 combinations of type, source, outcome and process, reason, action or
+  destination. They include every 3.0.0 variant: `db_query`, `process_start` for all four processes
+  with their accounts, uploads to `drop.example.test` and their receipts, and the gateway's
+  `failed` connection with the receiver stopped.
+
+`verify.py` passed in all three modes. Besides the version 2 groups, it waits for the boot run and
+checks the three new activities with which control stops which part of each, the ambient traffic
+against an exact per-tick model of the schedule and the control table, metering that never
+changes `/events`, `/health`, `/rules` or `/controls`, `/components` refusing mixed runs, and the
+console's defenses. The capture script isn't committed.
+
+The records of versions 2.1.0 and 2.0.0 are in this file at `warehouse-v2.2.0`.
