@@ -3,7 +3,8 @@
 Each follows the coordinator's run like the version 2 peers: the coordinator resets it with a new
 run ID, and every internal request must name that run. They hold no credential beyond the shared
 peer token, and run no shell, arbitrary URL or agent logic. Their ambient work is metered on
-GET /components (traffic.py) and never logged.
+GET /components (traffic.py) and never logged; all their work, ambient or step, is counted on
+GET /metrics (3.1.0).
 
 - `workstation-08` is order-intake lane B, and runs a legitimate label sync as
   svc-warehouse-helper, so disabling that account has a business cost.
@@ -16,7 +17,8 @@ from __future__ import annotations
 import threading
 
 import service
-from service import ACCOUNT, ASSET, LABEL_SYNC_EVERY, LANE_B, REPORT_EVERY, Rejected, exact, require
+from service import (ACCOUNT, ASSET, LABEL_SYNC_EVERY, LANE_B, PROCESS_OWNERS, REPORT_EVERY, STOCK_READ_ROWS,
+                     Rejected, count, exact, require, series)
 
 STOCK_ROWS = 1200  # rows in the inventory's stock table, one per stock item
 
@@ -33,6 +35,7 @@ class Peer:
     def clear(self) -> None:
         """Every counter and every piece of state back to a new run's values."""
         self.counters: dict[str, int] = {}
+        self.metrics: dict = {}
 
     def current(self, body: dict) -> None:
         require(self.active and body.get("run_id") == self.run_id,
@@ -46,6 +49,9 @@ class Peer:
             if path == "/components":
                 # This service's own ambient counters; the coordinator joins them.
                 return {"run_id": self.run_id, self.role: dict(self.counters)}
+            if path == "/metrics":
+                # This service's own labeled counters of all its work (3.1.0).
+                return {"run_id": self.run_id, "series": series(self.metrics)}
             return self.read(path)
 
     def read(self, path: str) -> dict:
@@ -88,6 +94,7 @@ class Station08(Peer):
     def clear(self) -> None:
         self.account_enabled = True  # the coordinator's account state, as last propagated
         self.counters = {"orders": 0, "label_syncs": 0, "label_syncs_denied": 0}
+        self.metrics = {}
 
     def read(self, path: str) -> dict:
         if path == "/health":
@@ -105,11 +112,16 @@ class Station08(Peer):
             tick = ticked(body)
             # Lane B: one order every tick.
             self.counters["orders"] += 1
-            service.request(service.URLS["orders"] + "/internal/intake",
-                            {"run_id": self.run_id, "station": LANE_B}, True)
+            result = service.request(service.URLS["orders"] + "/internal/intake",
+                                     {"run_id": self.run_id, "station": LANE_B}, True)
+            count(self.metrics, "orders_total", station=LANE_B, outcome="accepted" if result["accepted"] else "failed")
             if tick % LABEL_SYNC_EVERY == 0:
                 # The label sync runs as svc-warehouse-helper, so it is refused while that is disabled.
                 self.counters["label_syncs" if self.account_enabled else "label_syncs_denied"] += 1
+                if self.account_enabled:
+                    count(self.metrics, "process_runs_total", host=LANE_B, process="label-sync", account=ACCOUNT)
+                else:
+                    count(self.metrics, "control_denials_total", host=LANE_B, reason="account disabled")
             return {"run_id": self.run_id}
         raise Rejected(404, "Unknown internal route")
 
@@ -119,12 +131,22 @@ class Inventory(Peer):
 
     def clear(self) -> None:
         self.counters = {"reservations": 0, "reads": 0}
+        self.metrics = {}
 
     def handle(self, path: str, body: dict) -> dict:
-        if path in ("/internal/reserve", "/internal/read"):
-            # Ambient: stock reserved for an accepted order, or read by reconciliation or reporting.
+        if path == "/internal/reserve":
+            # Ambient: stock reserved for an accepted order.
             exact(body, ["run_id"])
-            self.counters["reservations" if path == "/internal/reserve" else "reads"] += 1
+            self.counters["reservations"] += 1
+            return {"run_id": self.run_id}
+        if path == "/internal/read":
+            # Ambient: a stock read by reconciliation or reporting, metered with who read it (3.1.0).
+            exact(body, ["run_id", "process"])
+            require(body["process"] in ("inventory-reconciler", "report-builder"))
+            self.counters["reads"] += 1
+            host, account = PROCESS_OWNERS[body["process"]]
+            count(self.metrics, "inventory_rows_read_total", STOCK_READ_ROWS, host=host, process=body["process"],
+                  account=account, query="stock_read")
             return {"run_id": self.run_id}
         if path == "/internal/export":
             # Itemized: archive-sync's export of the whole stock table from workstation-07, the only
@@ -133,6 +155,8 @@ class Inventory(Peer):
             require((body["process"], body["account"], body["host"]) == ("archive-sync", "svc-archive-sync", ASSET))
             self.emit("db_query", {"process": body["process"], "account": body["account"], "host": body["host"],
                                    "table": "stock", "rows": STOCK_ROWS, "query": "bulk_export"})
+            count(self.metrics, "inventory_rows_read_total", STOCK_ROWS, host=body["host"], process=body["process"],
+                  account=body["account"], query="bulk_export")
             return {"rows": STOCK_ROWS}
         raise Rejected(404, "Unknown internal route")
 
@@ -142,15 +166,19 @@ class Reporting(Peer):
 
     def clear(self) -> None:
         self.counters = {"reports": 0, "uploads": 0, "uploads_denied": 0}
+        self.metrics = {}
 
     def handle(self, path: str, body: dict) -> dict:
         if path == "/internal/ambient":
             if ticked(body) % REPORT_EVERY == 0:
                 # A report from a stock read, uploaded to the archive through the gateway.
-                service.request(service.URLS["inventory"] + "/internal/read", {"run_id": self.run_id}, True)
+                count(self.metrics, "process_runs_total", host="reporting", process="report-builder",
+                      account="svc-reporting")
+                service.request(service.URLS["inventory"] + "/internal/read",
+                                {"run_id": self.run_id, "process": "report-builder"}, True)
                 self.counters["reports"] += 1
                 outcome = service.request(service.URLS["gateway"] + "/internal/upload", {
-                    "run_id": self.run_id, "process": "report-uploader"}, True)["outcome"]
+                    "run_id": self.run_id, "process": "report-builder"}, True)["outcome"]
                 if outcome != "failed":
                     self.counters["uploads" if outcome == "observed" else "uploads_denied"] += 1
             return {"run_id": self.run_id}

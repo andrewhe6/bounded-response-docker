@@ -20,14 +20,17 @@ ATTACKS = {
     "drop": "warehouse-helper uploads once to a second site, drop.example.test (one drop step)",
     "compromise": "warehouse-helper uploads to the archive and the drop site, archive-sync exports and "
                   "uploads the inventory, and an unknown update-agent starts (one compromise step)",
+    "siphon": "the approved inventory-reconciler uploads six oversized batches to archive.example.test on "
+              "its approved flow: only the volume on /metrics is unusual (one siphon step)",
 }
 # The step each step-based attack runs.
 ATTACK_STEPS = {"exfil": "helper", "burst": "bulk", "covered-burst": "bulk", "stager": "stager", "drop": "drop",
-                "compromise": "compromise"}
+                "compromise": "compromise", "siphon": "siphon"}
 # An attack keeps room in its run for the agent: the Executor's verification probes and one
 # reversal probe need up to 3 steps and about 30 events, and a complete review needs the whole run
-# within the retained events. A compromise step emits the most events: 14.
-STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = STEP_BUDGET, 3, RETENTION, 14, 30
+# within the retained events. A siphon step emits the most events: 17 (four for its two orders, a
+# process start, and six uploads with their receipts).
+STEP_BUDGET, AGENT_STEPS, EVENT_TAIL, EVENTS_PER_STEP, AGENT_EVENTS = STEP_BUDGET, 3, RETENTION, 17, 30
 # What to do about each error code the CLI can meet.
 HINTS = {
     "run_stale": "No active run (the lab restarted, or a reset is incomplete). Run: demo.py reset",
@@ -151,7 +154,7 @@ def console_link():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("ready", "reset", "health", "rules", "controls", "components"):
+    for name in ("ready", "reset", "health", "rules", "controls", "components", "metrics"):
         commands.add_parser(name)
     traffic = commands.add_parser("traffic", help="turn the ambient business traffic on or off")
     traffic.add_argument("state", choices=("on", "off"))
@@ -202,7 +205,7 @@ def run(parser, args):
         result = client.traffic(args.state == "on")
     elif args.command == "events":
         result = client.read(f"/events?limit={args.limit}")
-    elif args.command in ("health", "rules", "controls", "components"):
+    elif args.command in ("health", "rules", "controls", "components", "metrics"):
         result = client.read("/" + args.command)
     elif args.command == "console":
         result = console_link()
