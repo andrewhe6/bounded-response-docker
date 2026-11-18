@@ -11,11 +11,11 @@
       "required": ["run_id", "activity"],
       "properties": {
         "run_id": {"$ref": "#/$defs/run_id"},
-        "activity": {"enum": ["orders", "helper", "bulk", "reconcile", "stager", "drop", "compromise"]}
+        "activity": {"enum": ["orders", "helper", "bulk", "reconcile", "stager", "drop", "compromise", "siphon"]}
       }
     },
     "step_response": {
-      "description": "orders_accepted counts the step's two order attempts that the order service accepted. requests lists each external request's outcome, in the step's order: none for 'orders' or an isolated workstation; one for 'helper', 'reconcile' or 'drop'; two for 'stager'; three for 'bulk' or 'compromise'. While svc-warehouse-helper is disabled, warehouse-helper's requests are not sent. event_sequence gives the range of events the step produced. 'stager', 'drop' and 'compromise' were added in 3.0.0.",
+      "description": "orders_accepted counts the step's two order attempts that the order service accepted. requests lists each external request's outcome, in the step's order: none for 'orders' or an isolated workstation; one for 'helper', 'reconcile' or 'drop'; two for 'stager'; three for 'bulk' or 'compromise'; six for 'siphon' (3.1.0). While svc-warehouse-helper is disabled, warehouse-helper's requests are not sent. event_sequence gives the range of events the step produced. 'stager', 'drop' and 'compromise' were added in 3.0.0.",
       "type": "object",
       "additionalProperties": false,
       "required": ["run_id", "orders_accepted", "requests", "event_sequence"],
@@ -24,7 +24,7 @@
         "orders_accepted": {"type": "integer", "minimum": 0, "maximum": 2},
         "requests": {
           "type": "array",
-          "maxItems": 3,
+          "maxItems": 6,
           "items": {"enum": ["observed", "denied", "failed"]}
         },
         "event_sequence": {"$ref": "#/$defs/event_sequence"}

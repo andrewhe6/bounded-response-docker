@@ -1,7 +1,10 @@
 # Warehouse lab API, version 3
 
-**Status: version 3.0.0, 2026-11-15, released as `warehouse-v3.0.0` on 2026-11-16.** Version 3 makes the
-lab a living system (decision D9 in the agent repository's plan): normal business traffic runs on
+**Status: version 3.1.0, 2026-11-18, a MINOR release.** It adds `GET /metrics`, labeled counters of
+every service's work, ambient and step alike, with modeled bytes, and one step activity, `siphon`, that
+only those counters reveal. See [What changed in 3.1.0](#what-changed-in-310).
+
+Version 3.0.0 (2026-11-15, released as `warehouse-v3.0.0` on 2026-11-16) made the lab a living system (decision D9 in the agent repository's plan): normal business traffic runs on
 its own from the moment the lab starts, three more services take part in it, a second external
 destination and a second workstation join the first, and three new attack activities give each
 containment a case where it is the right answer. It is a MAJOR release because `/ready`'s `peers`
@@ -12,7 +15,7 @@ controls, `/controls`, the order-service repair and event paging; the [version h
 summarizes it. Version 1 (`warehouse-v1.0.0`, `warehouse-v1.0.1`) is the lab that produced evidence
 W01–W09 in the agent repository.
 
-The table lists the files in this repository's `warehouse/` folder at `warehouse-v3.0.0`; the
+The table lists the files in this repository's `warehouse/` folder at `warehouse-v3.1.0`; the
 agent's vendored `SOURCE.json` records the same files:
 
 | File in `warehouse/` | Role |
@@ -56,6 +59,25 @@ other activity. Here it is metered on `/components` only, so a consumer's view o
 small and stable: steps, attacks, controls and probes are itemized events, and everything else is
 counted. A consumer that compares two snapshots of `/events`, `/health`, `/rules` or `/controls`
 sees no change from ambient traffic.
+
+## What changed in 3.1.0
+
+| Area | 3.0.0 | 3.1.0 |
+| --- | --- | --- |
+| Read routes | `/ready`, `/health`, `/rules`, `/controls`, `/components`, `/events` | Also `GET /metrics`: labeled cumulative counters of ambient **and** step work, with modeled bytes |
+| Step activities | `orders`, `helper`, `bulk`, `reconcile`, `stager`, `drop`, `compromise` | Also `siphon`: the approved `inventory-reconciler` uploads six oversized batches to the archive on its approved flow |
+| A step response's `requests` | At most three | At most six (`siphon`) |
+| `/ready` `contract_version` | `"3.0.0"` | `"3.1.0"` |
+
+Nothing else changes: every existing route, request, response key set, event variant, status and
+error message is as in 3.0.0. `/components` still counts ambient work only.
+
+**Why counters.** An event says that something happened; a counter says how much. Every attack the
+lab modeled before 3.1.0 starts a process or uses a flow the reviewed baseline doesn't approve, so
+an event rule can flag it. A `siphon` step does neither: its process is approved, its flow is
+approved, and each of its events looks like an ordinary reconciliation. Only its volume (six
+uploads of a megabyte each, where reconciliation sends one of 8 KiB every third tick) is unusual,
+and only `/metrics` shows volume. A consumer learns each series' normal rate and flags departures.
 
 ## Versioning and compatibility
 
@@ -245,6 +267,48 @@ The coordinator joins every peer's own counters and answers only while all of th
 else `409 "Run is stale or reset is incomplete"`. The route never reports fault, scenario or
 operator state. A reset sets every counter to 0 and keeps the traffic's enabled state.
 
+### `GET /metrics` (3.1.0)
+
+Labeled cumulative counters of the current run's work ([metrics.schema.json](schemas/metrics.schema.json)):
+
+```json
+{"run_id": "<24 hex>",
+ "series": [
+   {"name": "gateway_requests_total",
+    "labels": {"host": "workstation-07", "process": "inventory-reconciler", "account": "svc-reconciler",
+               "destination": "archive.example.test", "outcome": "observed"},
+    "value": 2},
+   {"name": "gateway_bytes_total", "labels": {...the same...}, "value": 16384},
+   ...]}
+```
+
+Unlike `/components`, the counters count **every** unit of work, whether ambient traffic or an
+operator step did it. Each service keeps its own series, and the coordinator joins them; it
+answers only while every service is on its run, else `409 "Run is stale or reset is incomplete"`
+(`run_stale`). A series appears once its counter is first incremented, so a run that never ran a
+process has no series for it; within a run a counter only grows, and a reset starts every counter
+at 0. The series are sorted by name, then by labels, and there are never more than 256.
+
+| Series | Labels | Counts |
+| --- | --- | --- |
+| `gateway_requests_total` | `host`, `process`, `account`, `destination`, `outcome` | Requests through the gateway to an external destination: ambient reconciliation and report uploads, and every step's uploads. `outcome` is `observed` (forwarded and received), `denied` (by a block or the flow restriction) or `failed` (the receiver is down) |
+| `gateway_bytes_total` | The same | The modeled bytes of those requests |
+| `process_runs_total` | `host`, `process`, `account` | Runs of a modeled process: each ambient reconciliation, report and label sync, and each process a step starts |
+| `inventory_rows_read_total` | `host`, `process`, `account`, `query` | Rows of the stock table read: an ambient `stock_read` of 100 rows by `inventory-reconciler` or `report-builder`, and a step's `bulk_export` of the whole table, 1,200 rows |
+| `orders_total` | `station`, `outcome` | Orders each station submitted, ambient or step, as the order service answered: `accepted` or `failed` |
+| `control_denials_total` | `host`, `reason` | Work a control refused: a step or an ambient lane A order on an isolated workstation (`workstation isolated`), and a step's helper or an ambient label sync as the disabled `svc-warehouse-helper` (`account disabled`) |
+
+The label values are fixed sets: the hosts `workstation-07`, `backup-station-01`, `workstation-08`
+and `reporting`; the processes `inventory-reconciler`, `report-builder`, `label-sync`,
+`warehouse-helper`, `archive-sync` and `update-agent`, each with its own account; the two external
+destinations. No label names an activity, a scenario, a fault or an operator.
+
+**Modeled bytes.** The lab carries no payloads; each upload has a modeled size by process:
+`inventory-reconciler` 8,192 bytes (one reconciliation batch), `report-builder` 16,384 (one
+report), `warehouse-helper` 262,144, and `archive-sync` 2,097,152 (the exported stock table). A
+`siphon` step's six batches are 1,048,576 bytes each. Denied and failed requests count their
+bytes too, on their own series.
+
 ### `GET /events`
 
 Unchanged from version 2.
@@ -355,6 +419,7 @@ version 2. Then:
 | `stager` (3.0.0) | `archive-sync` starts (unknown approval, `svc-archive-sync`), and the inventory records its bulk export of the stock table (`db_query`) | Two archive requests |
 | `drop` (3.0.0) | `warehouse-helper` starts | One request to `drop.example.test` |
 | `compromise` (3.0.0) | `warehouse-helper`, `archive-sync` (with its bulk export) and `update-agent` (unknown approval, `svc-update`) start | Three: `warehouse-helper` to the archive and to the drop site, then `archive-sync` to the archive |
+| `siphon` (3.1.0) | `inventory-reconciler` starts (approved, `svc-reconciler`), as in `reconcile`, with no inventory query | Six archive requests on its approved flow, 1,048,576 modeled bytes each |
 
 The response is `{"run_id", "orders_accepted": 0–2, "requests": [outcome, ...], "event_sequence":
 {"after": n, "last": m}}` (`#/$defs/step_response`), with one outcome per request in the order
@@ -368,7 +433,7 @@ How the controls shape a step:
 | `workstation-07` isolated, intake on it | Not sent: one `control_denial` (`workstation isolated`), and the step ends with `orders_accepted: 0, requests: []` | — |
 | `workstation-07` isolated, intake on the backup | From `backup-station-01` | One `control_denial` (`workstation isolated`), nothing else |
 | `svc-warehouse-helper` disabled | Unaffected | `warehouse-helper` doesn't start: one `control_denial` (`account disabled`) instead of its start and its requests. `archive-sync`, `update-agent` and `inventory-reconciler` run as other accounts and are unaffected, so a `compromise` step still runs its `archive-sync` part |
-| Flow restricted | Unaffected | Each `warehouse-helper` archive request is `denied` at the gateway; every other request is forwarded |
+| Flow restricted | Unaffected | Each `warehouse-helper` archive request is `denied` at the gateway; every other request is forwarded, `siphon`'s included |
 | Destination blocked | Unaffected | Each archive request is `denied` at the gateway, from every process; drop requests are forwarded |
 
 The run allows 120 steps (`409 "Run step budget exhausted"`), and the order service accepts at most
@@ -394,12 +459,12 @@ These are trusted-operator routes ([operator.schema.json](schemas/operator.schem
 
 | Caller | Routes |
 | --- | --- |
-| Monitor and Decision, through read-only tools | `GET /events?limit=100&after=0`, its pages `GET /events?limit=100&after=N&order=oldest`, `/health`, `/rules`, `/controls` and `/components` (3.0.0) |
+| Monitor and Decision, through read-only tools | `GET /events?limit=100&after=0`, its pages `GET /events?limit=100&after=N&order=oldest`, `/health`, `/rules`, `/controls`, `/components` (3.0.0) and `/metrics` (3.1.0) |
 | Executor or adapter, reads | Those reads with the `run_id` guard on `/events`, plus `/ready` |
 | Executor or adapter, writes, only under a grant | `POST /control` with exactly one of the eleven actions above, each with its exact target. `POST /operator/step` with `helper`, `orders` or `reconcile` as a verification probe. The agent's reviewed policy and action registry narrow these further |
 
 Everything else is refused before sending: reset, authorize, fault, traffic, the steps `bulk`,
-`stager`, `drop` and `compromise`, `/internal/*`, and the operator console. This is the agent's
+`stager`, `drop`, `compromise` and `siphon`, `/internal/*`, and the operator console. This is the agent's
 response verification contract rule C10.
 
 ## Error catalog
@@ -444,7 +509,7 @@ destination` (400, `invalid_request`) and `Unknown internal route` (404, `not_fo
 | G2 | In version 1, a step or control response didn't name the events it produced | Closed in version 2. Judge a step or control by its `event_sequence` |
 | G3 | A duplicate control emits `control_changed` | Open. Read state first; deny a control that is already in effect |
 | G4 | In version 1, errors were free text | Closed in version 2. Classify by status and `code` |
-| — | Ambient traffic is metered, not logged | Open, by design (3.0.0). Judge activity by its events; read `/components` for business volume |
+| — | Ambient traffic is metered, not logged | Open, by design (3.0.0). Judge activity by its events; read `/components` for business volume, and `/metrics` (3.1.0) for the volume of all work |
 | — | `/control` has no operation ID | Open. Reconcile a lost response by event plus read-back; never resend blindly |
 | — | One credential for all routes | Open. Scoped identities are planned for a later release (agent plan task P4.6, stretch) |
 
@@ -457,6 +522,7 @@ destination` (400, `invalid_request`) and `Unknown internal route` (404, `not_fo
 | [rules.schema.json](schemas/rules.schema.json) | `GET /rules` 200 |
 | [controls.schema.json](schemas/controls.schema.json) | `GET /controls` 200 |
 | [components.schema.json](schemas/components.schema.json) | `GET /components` 200 (3.0.0) |
+| [metrics.schema.json](schemas/metrics.schema.json) | `GET /metrics` 200 (3.1.0) |
 | [events.schema.json](schemas/events.schema.json) | `GET /events` 200, including every event variant |
 | [control.schema.json](schemas/control.schema.json) | `POST /control`: `#/$defs/request` and `#/$defs/response` |
 | [operator.schema.json](schemas/operator.schema.json) | `/operator/*` requests and responses |
@@ -489,6 +555,7 @@ shows `"enabled": false`.
 
 | Version | Release | What it added |
 | --- | --- | --- |
+| 3.1.0 | `warehouse-v3.1.0` | `GET /metrics`: labeled counters of ambient and step work with modeled bytes; the `siphon` activity |
 | 3.0.0 | `warehouse-v3.0.0` | `workstation-08`, `inventory` and `reporting`; a run at boot; ambient traffic metered on `GET /components`; `/operator/traffic`; the `stager`, `drop` and `compromise` activities; a run of 120 steps and 240 itemized orders |
 | 2.2.0 | `warehouse-v2.2.0` | `restart_order_service`; `/events?order=oldest` paging; a run of 1,024 events, 60 steps and 120 orders |
 | 2.1.0 | `warehouse-v2.1.0` | `GET /controls`; the flow restriction, the account disable and the backup intake, each with its reversal; the `reconcile` activity |
