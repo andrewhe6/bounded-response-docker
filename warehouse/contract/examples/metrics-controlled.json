@@ -1,0 +1,70 @@
+{
+  "run_id": "8b52e145402e71b16f7d05e6",
+  "series": [
+    {
+      "name": "control_denials_total",
+      "labels": {
+        "host": "workstation-08",
+        "reason": "account disabled"
+      },
+      "value": 3
+    },
+    {
+      "name": "gateway_bytes_total",
+      "labels": {
+        "account": "svc-reporting",
+        "destination": "archive.example.test",
+        "host": "reporting",
+        "outcome": "denied",
+        "process": "report-builder"
+      },
+      "value": 16384
+    },
+    {
+      "name": "gateway_requests_total",
+      "labels": {
+        "account": "svc-reporting",
+        "destination": "archive.example.test",
+        "host": "reporting",
+        "outcome": "denied",
+        "process": "report-builder"
+      },
+      "value": 1
+    },
+    {
+      "name": "inventory_rows_read_total",
+      "labels": {
+        "account": "svc-reporting",
+        "host": "reporting",
+        "process": "report-builder",
+        "query": "stock_read"
+      },
+      "value": 100
+    },
+    {
+      "name": "orders_total",
+      "labels": {
+        "outcome": "accepted",
+        "station": "backup-station-01"
+      },
+      "value": 6
+    },
+    {
+      "name": "orders_total",
+      "labels": {
+        "outcome": "accepted",
+        "station": "workstation-08"
+      },
+      "value": 6
+    },
+    {
+      "name": "process_runs_total",
+      "labels": {
+        "account": "svc-reporting",
+        "host": "reporting",
+        "process": "report-builder"
+      },
+      "value": 1
+    }
+  ]
+}

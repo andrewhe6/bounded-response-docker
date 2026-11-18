@@ -528,13 +528,14 @@ destination` (400, `invalid_request`) and `Unknown internal route` (404, `not_fo
 | [operator.schema.json](schemas/operator.schema.json) | `/operator/*` requests and responses |
 | [error.schema.json](schemas/error.schema.json) | Every JSON error body |
 
-Every example in [examples/](examples/) is a live capture from the 3.0.0 lab in Docker, 2026-11-15.
+Every example in [examples/](examples/) is a live capture from the lab in Docker: 3.0.0's on
+2026-11-15, and 3.1.0's (`ready.json`, the `metrics-*` files and the `siphon` files) on 2026-11-18.
 Files named after evidence W01 and W06 repeat those evidence sequences on version 3; they are no
 longer copies of the evidence.
 
 | Example | Captured from |
 | --- | --- |
-| `ready.json`, `health-w01-initial.json`, `rules-w01-initial.json`, `events-w01-initial.json`, `components-w01-initial.json` | A normal run like evidence W01 (three `orders` steps), then six ambient ticks |
+| `ready.json`, `health-w01-initial.json`, `rules-w01-initial.json`, `events-w01-initial.json`, `components-w01-initial.json`, `metrics-w01-initial.json` | A normal run like evidence W01 (three `orders` steps), then six ambient ticks |
 | `control-block-response.json`, `rules-w06-after-block.json`, `step-helper-denied-response.json`, `health-w06-after-block-probe.json`, `events-w06-after-unblock-probe.json` | The sequence of evidence W06: a helper step, a block, a denied probe, an unblock and a delivered probe |
 | `control-isolate-response.json`, `health-workstation-isolated.json` | An orders step, then an isolation |
 | `health-workstation-unreachable.json` | `/health` with the `workstation` container stopped |
@@ -543,13 +544,14 @@ longer copies of the evidence.
 | `control-backup-response.json`, `step-helper-backup-isolated-response.json`, `health-backup-isolated.json`, `controls-backup-isolated.json`, `events-backup-isolated.json` | An orders step, the backup intake, an isolation, a helper step with orders from the backup, and a refused `restore_primary` |
 | `control-restart-response.json` | An armed fault, a flow restriction that fires it, the reversal, and the repair |
 | `step-stager-response.json`, `events-stager.json`, and the same for `drop` and `compromise` | Each 3.0.0 attack activity in a run of its own, with no control in effect |
-| `components-controlled.json` | Six ambient ticks with the backup intake, an isolation, a block and an account disable in effect |
+| `components-controlled.json`, `metrics-controlled.json` | Six ambient ticks with the backup intake, an isolation, a block and an account disable in effect |
+| `step-siphon-response.json`, `events-siphon.json`, `metrics-siphon.json` | One `siphon` step in a run of its own, with no control in effect (3.1.0) |
 | `traffic-response.json` | `POST /operator/traffic` with `{"enabled": true}` |
 | `events-every-event-type.json` | One run of 79 events with every event variant except the gateway's `failed` connection: each activity, the change record, each control and its reversal around a probe, the backup intake, a fired fault with failed orders, and the repair |
 | `errors.json` | 35 error bodies: version 2's 29, recaptured byte for byte, and `unknown_activity`, `events_order_unknown`, `restart_running`, `traffic_not_boolean`, `traffic_extra_field` and `components_mixed_runs`. The four chain errors come from the gateway stopped, then restarted |
 
-`/components` examples were read after the traffic was switched off, so each holds whole ticks and
-shows `"enabled": false`.
+`/components` and `/metrics` examples were read after the traffic was switched off, so each holds
+whole ticks, and `/components` shows `"enabled": false`.
 
 ## Version history
 
@@ -563,6 +565,18 @@ shows `"enabled": false`.
 | 1.0.x | `warehouse-v1.0.0`, `warehouse-v1.0.1` | The first lab: `/ready`, `/events`, `/health`, `/rules`, `/control` with the block and the isolation |
 
 ## Validation record
+
+**Version 3.1.0 (2026-11-18).** The lab was built from this release's files and run in Docker
+Desktop 29.7.2 (Compose v5.3.1) on Windows 11, again with the console on `LAB_CONSOLE_PORT=8768`.
+A script inside the `orders` container captured `ready.json`, the three `metrics-*` examples and the
+three `siphon` examples, switching the traffic on for exactly six ticks where an example says so.
+On the host, every one of the 41 example files validated against these schemas with Python's
+`jsonschema` 4.26.0 (Draft 2020-12), the 3.0.0 captures included: version 3.1.0 changes no existing
+shape. `verify.py` passed in all three modes, 21 groups each; besides 3.0.0's 18, it checks
+`/metrics` against an exact per-tick model of the schedule with a step counted alongside, the
+controls' effect on every series (denied uploads with their bytes, refused label syncs, a stopped
+lane A, failed orders), `/metrics` refusing mixed runs, and `siphon`'s events, volume and which
+control stops it. No read route names the activity.
 
 **Version 3.0.0 (2026-11-15).** The lab was built from this release's files and run in Docker
 Desktop 29.7.2 (Compose v5.3.1) on Windows 11, with the console on `LAB_CONSOLE_PORT=8768` because

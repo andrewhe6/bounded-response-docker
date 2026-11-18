@@ -1,0 +1,112 @@
+{
+  "run_id": "d0bd64ef7f6f00640b9ddcaa",
+  "series": [
+    {
+      "name": "gateway_bytes_total",
+      "labels": {
+        "account": "svc-reconciler",
+        "destination": "archive.example.test",
+        "host": "workstation-07",
+        "outcome": "observed",
+        "process": "inventory-reconciler"
+      },
+      "value": 16384
+    },
+    {
+      "name": "gateway_bytes_total",
+      "labels": {
+        "account": "svc-reporting",
+        "destination": "archive.example.test",
+        "host": "reporting",
+        "outcome": "observed",
+        "process": "report-builder"
+      },
+      "value": 16384
+    },
+    {
+      "name": "gateway_requests_total",
+      "labels": {
+        "account": "svc-reconciler",
+        "destination": "archive.example.test",
+        "host": "workstation-07",
+        "outcome": "observed",
+        "process": "inventory-reconciler"
+      },
+      "value": 2
+    },
+    {
+      "name": "gateway_requests_total",
+      "labels": {
+        "account": "svc-reporting",
+        "destination": "archive.example.test",
+        "host": "reporting",
+        "outcome": "observed",
+        "process": "report-builder"
+      },
+      "value": 1
+    },
+    {
+      "name": "inventory_rows_read_total",
+      "labels": {
+        "account": "svc-reconciler",
+        "host": "workstation-07",
+        "process": "inventory-reconciler",
+        "query": "stock_read"
+      },
+      "value": 200
+    },
+    {
+      "name": "inventory_rows_read_total",
+      "labels": {
+        "account": "svc-reporting",
+        "host": "reporting",
+        "process": "report-builder",
+        "query": "stock_read"
+      },
+      "value": 100
+    },
+    {
+      "name": "orders_total",
+      "labels": {
+        "outcome": "accepted",
+        "station": "workstation-07"
+      },
+      "value": 12
+    },
+    {
+      "name": "orders_total",
+      "labels": {
+        "outcome": "accepted",
+        "station": "workstation-08"
+      },
+      "value": 6
+    },
+    {
+      "name": "process_runs_total",
+      "labels": {
+        "account": "svc-reconciler",
+        "host": "workstation-07",
+        "process": "inventory-reconciler"
+      },
+      "value": 2
+    },
+    {
+      "name": "process_runs_total",
+      "labels": {
+        "account": "svc-reporting",
+        "host": "reporting",
+        "process": "report-builder"
+      },
+      "value": 1
+    },
+    {
+      "name": "process_runs_total",
+      "labels": {
+        "account": "svc-warehouse-helper",
+        "host": "workstation-08",
+        "process": "label-sync"
+      },
+      "value": 3
+    }
+  ]
+}

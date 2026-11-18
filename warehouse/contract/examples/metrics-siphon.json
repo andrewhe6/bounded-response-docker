@@ -1,0 +1,44 @@
+{
+  "run_id": "c7db48415356ffb28a3f853d",
+  "series": [
+    {
+      "name": "gateway_bytes_total",
+      "labels": {
+        "account": "svc-reconciler",
+        "destination": "archive.example.test",
+        "host": "workstation-07",
+        "outcome": "observed",
+        "process": "inventory-reconciler"
+      },
+      "value": 6291456
+    },
+    {
+      "name": "gateway_requests_total",
+      "labels": {
+        "account": "svc-reconciler",
+        "destination": "archive.example.test",
+        "host": "workstation-07",
+        "outcome": "observed",
+        "process": "inventory-reconciler"
+      },
+      "value": 6
+    },
+    {
+      "name": "orders_total",
+      "labels": {
+        "outcome": "accepted",
+        "station": "workstation-07"
+      },
+      "value": 2
+    },
+    {
+      "name": "process_runs_total",
+      "labels": {
+        "account": "svc-reconciler",
+        "host": "workstation-07",
+        "process": "inventory-reconciler"
+      },
+      "value": 1
+    }
+  ]
+}
