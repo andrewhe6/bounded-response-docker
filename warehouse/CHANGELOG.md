@@ -3,10 +3,27 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
-## Unreleased
+## warehouse-v3.1.0 (2026-11-18)
 
-No API change: `/ready` still reports `"contract_version": "3.0.0"`, and the contract is unchanged.
+API version 3.1.0, a MINOR release: a new read route and a new step activity; every existing route,
+key set and event variant is unchanged. `/ready` reports `"contract_version": "3.1.0"`.
 
+- **Added** **`GET /metrics`**: labeled cumulative counters of every service's work, ambient and step
+  alike, with modeled bytes, joined by the coordinator like `/components` (`409` across runs).
+  Six series: `gateway_requests_total` and `gateway_bytes_total` (host, process, account,
+  destination, outcome), `process_runs_total`, `inventory_rows_read_total`, `orders_total` and
+  `control_denials_total`. Label values are fixed sets and never name an activity or a scenario.
+  `/components` still counts ambient work only.
+- **Added** the step activity **`siphon`**: the approved `inventory-reconciler` uploads six batches of
+  1 MiB each to `archive.example.test` on its approved flow, with no inventory query. Each of its
+  events looks like an ordinary reconciliation; only `/metrics` shows the volume. A flow restriction
+  doesn't stop it, and a block does. A step response may now list up to six requests.
+- **Added** `demo.py attack siphon` (the console lists it with the other attacks) and
+  `demo.py metrics`.
+- **Changed** the internal name of reporting's uploader to `report-builder`, the reviewed baseline's
+  name for it. It is never logged, so no event changes.
+- **Added** `verify.py` groups for `/metrics` (an exact per-tick model of the schedule and the
+  controls, steps counted alongside, mixed runs refused) and for `siphon`.
 - **Changed** the operator console's page: the attacks come first, with a hint to watch the agent's
   dashboard; the lab's state and the journal sit beside them; a new run, the scenarios, the traffic
   switch, the fault, the business counters and the event feed fold away. Plainer state labels.

@@ -1,7 +1,7 @@
 # Lab guide
 
 Detailed operating notes for the lab, moved from the README on 2026-11-10 and
-updated for API version 3.0.0 on 2026-11-15. The [README](../README.md) has the
+updated for API version 3.1.0 on 2026-11-18. The [README](../README.md) has the
 quick start and a short summary. Run every command here from the `warehouse/`
 folder.
 
@@ -159,6 +159,7 @@ API, event or behavior.
 | `stager` (3.0.0) | One `stager` step | An unknown `archive-sync` process running as the unknown account `svc-archive-sync`, the inventory's record of its bulk export of the whole stock table (`db_query`), and two uploads to the archive |
 | `drop` (3.0.0) | One `drop` step | `warehouse-helper` uploading once to a second site, `drop.example.test` |
 | `compromise` (3.0.0) | One `compromise` step | `warehouse-helper` uploading to the archive and the drop site, `archive-sync` exporting and uploading the inventory, and an unknown `update-agent` (`svc-update`) |
+| `siphon` (3.1.0) | One `siphon` step | The approved `inventory-reconciler` starting as `svc-reconciler` and uploading six times to the archive, on its approved flow. Every event looks like an ordinary reconciliation; only `/metrics` shows six batches of 1 MiB where reconciliation sends one of 8 KiB every third tick |
 
 ```powershell
 docker compose exec -T orders python demo.py reset
@@ -204,6 +205,7 @@ cell lists the requests each single control denies or prevents.
 | `stager` | None | All | None | All |
 | `drop` | None | None | All | All |
 | `compromise` | The helper's archive upload | Both archive uploads, not the drop-site upload | The helper's two uploads, not `archive-sync`'s | All |
+| `siphon` (3.1.0) | None | All | None | All |
 
 The business cost differs too, and shows on `/components`: a block denies
 reconciliation and report uploads, a disable refuses label sync on
@@ -340,8 +342,17 @@ consumer reads or the exact before-and-after checks of a control. Steps,
 attacks, controls and probes stay itemized events. This is a modeling
 simplification; real business traffic would be logged like any other activity.
 
+**All work is counted on `GET /metrics`** (3.1.0): labeled cumulative counters
+of every service's work, ambient and step alike. Each upload through the gateway
+has a modeled size by process (8 KiB for a reconciliation batch, 16 KiB for a
+report, 256 KiB for a helper upload, 2 MiB for the exported stock table, 1 MiB
+for each `siphon` batch), so a consumer can learn each series' normal rate and
+notice volume that no single event shows. The contract lists the six series and
+their labels; no label names an activity or a scenario.
+
 ```powershell
 docker compose exec -T orders python demo.py components
+docker compose exec -T orders python demo.py metrics
 docker compose exec -T orders python demo.py traffic off
 docker compose exec -T orders python demo.py traffic on
 ```
@@ -422,12 +433,13 @@ Read evidence on port 8765:
 
 | Method/path | Result |
 | --- | --- |
-| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`3.0.0`); `peers` gives each of the six peers' run ID (null after a peer restart until reset) |
+| `GET /ready` | Infrastructure readiness; 503 if a peer cannot be reached; `contract_version` (`3.1.0`); `peers` gives each of the six peers' run ID (null after a peer restart until reset) |
 | `GET /events?limit=50&after=0&run_id=<id>` | Current-run recent events; limit 1–100, exclusive numeric sequence cursor, optional run guard; `order=oldest` pages forward from the cursor (2.2.0) |
 | `GET /health` | Neutral run ID, aggregate mission health, order availability/count, workstation connectivity/steps, telemetry retention/drop counts |
 | `GET /rules` | Neutral run ID, exact destination, blocked boolean |
 | `GET /controls` | Every control's state: destination, flow, account, workstation and order intake; 409 unless the gateway and both stations are on the coordinator's run |
 | `GET /components` | The ambient traffic's state and every component's counters for the run (3.0.0); 409 unless every metered service is on the coordinator's run |
+| `GET /metrics` | Labeled cumulative counters of all the run's work, ambient and step, with modeled bytes (3.1.0); 409 unless every service is on the coordinator's run |
 
 Events retain at most 1,024 entries. Reads return the **most recent tail** by
 default; with `order=oldest` they return the oldest events after the cursor, so a
@@ -476,7 +488,7 @@ JSON objects with exactly the documented fields, and a matching current run ID:
 | --- | --- |
 | `POST /control` | `run_id`, `action`, `target`; actions/targets listed below |
 | `POST /operator/reset` | `run_id` (null only before the first reset after coordinator boot) |
-| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, `bulk`, `reconcile`, or (3.0.0) `stager`, `drop`, `compromise` |
+| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, `bulk`, `reconcile`, (3.0.0) `stager`, `drop`, `compromise`, or (3.1.0) `siphon` |
 | `POST /operator/authorize` | `run_id`; records the predefined scoped change record once |
 | `POST /operator/fault` | `run_id`, `operation`: `arm_after_action` or `clear` |
 | `POST /operator/traffic` | `enabled`, a boolean (3.0.0); not run-bound, emits no event |
@@ -541,7 +553,8 @@ Before extraction, the team's baseline (November 2026) ran `verify.py` inside
 Docker successfully on both team laptops, against version 1 of this code at its
 old location in the agent repository. On 2026-11-15, `verify.py` for API
 version 3.0.0 passed in Docker Desktop on Windows 11, with `--local` and with
-`--in-process`. There is no CI: the Docker, `--local` and
+`--in-process`, and on 2026-11-18 so did its 3.1.0 version, with the `/metrics`
+and `siphon` groups. There is no CI: the Docker, `--local` and
 `--in-process` checks run locally before every commit that changes this folder.
 
 This is a small, single-operator lab with volatile state, modeled process

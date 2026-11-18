@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:warehouse:v3:metrics",
+  "title": "GET /metrics, 200 response (3.1.0)",
+  "description": "Labeled cumulative counters of the current run's work, ambient and step alike, with modeled bytes. Each service keeps its own series; the coordinator joins them and answers only while every service is on its run. A series appears once its counter is first incremented and only grows within a run; a reset starts every counter at 0. Labels name hosts, processes, accounts, destinations, outcomes, stations and denial reasons only: never an activity, scenario, fault or operator state.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "series"],
+  "properties": {
+    "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+    "series": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/series"}}
+  },
+  "$defs": {
+    "value": {"type": "integer", "minimum": 0},
+    "host": {"enum": ["workstation-07", "backup-station-01", "workstation-08", "reporting"]},
+    "process": {"enum": ["inventory-reconciler", "report-builder", "label-sync", "warehouse-helper", "archive-sync",
+                         "update-agent"]},
+    "account": {"enum": ["svc-reconciler", "svc-reporting", "svc-warehouse-helper", "svc-archive-sync", "svc-update"]},
+    "destination": {"enum": ["archive.example.test", "drop.example.test"]},
+    "flow_labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "process", "account", "destination", "outcome"],
+      "properties": {
+        "host": {"$ref": "#/$defs/host"},
+        "process": {"$ref": "#/$defs/process"},
+        "account": {"$ref": "#/$defs/account"},
+        "destination": {"$ref": "#/$defs/destination"},
+        "outcome": {"enum": ["observed", "denied", "failed"]}
+      }
+    },
+    "series": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "labels", "value"],
+      "properties": {
+        "name": {"enum": ["gateway_requests_total", "gateway_bytes_total", "process_runs_total",
+                          "inventory_rows_read_total", "orders_total", "control_denials_total"]},
+        "labels": {"type": "object"},
+        "value": {"$ref": "#/$defs/value"}
+      },
+      "oneOf": [
+        {
+          "description": "Requests through the gateway to an external destination, and their modeled bytes: ambient reconciliation and report uploads, and every step's uploads.",
+          "properties": {"name": {"enum": ["gateway_requests_total", "gateway_bytes_total"]},
+                         "labels": {"$ref": "#/$defs/flow_labels"}}
+        },
+        {
+          "description": "Runs of a modeled process: ambient reconciliation, reports and label syncs, and each process a step starts.",
+          "properties": {
+            "name": {"const": "process_runs_total"},
+            "labels": {"type": "object", "additionalProperties": false, "required": ["host", "process", "account"],
+                       "properties": {"host": {"$ref": "#/$defs/host"}, "process": {"$ref": "#/$defs/process"},
+                                      "account": {"$ref": "#/$defs/account"}}}
+          }
+        },
+        {
+          "description": "Rows of the inventory's stock table read: ambient stock reads and a step's bulk export.",
+          "properties": {
+            "name": {"const": "inventory_rows_read_total"},
+            "labels": {"type": "object", "additionalProperties": false,
+                       "required": ["host", "process", "account", "query"],
+                       "properties": {"host": {"$ref": "#/$defs/host"}, "process": {"$ref": "#/$defs/process"},
+                                      "account": {"$ref": "#/$defs/account"},
+                                      "query": {"enum": ["stock_read", "bulk_export"]}}}
+          }
+        },
+        {
+          "description": "Orders a station submitted, ambient or step, by the order service's answer.",
+          "properties": {
+            "name": {"const": "orders_total"},
+            "labels": {"type": "object", "additionalProperties": false, "required": ["station", "outcome"],
+                       "properties": {"station": {"enum": ["workstation-07", "backup-station-01", "workstation-08"]},
+                                      "outcome": {"enum": ["accepted", "failed"]}}}
+          }
+        },
+        {
+          "description": "Work a control refused: a step or ambient lane A order on an isolated workstation, or work as a disabled account.",
+          "properties": {
+            "name": {"const": "control_denials_total"},
+            "labels": {"type": "object", "additionalProperties": false, "required": ["host", "reason"],
+                       "properties": {"host": {"$ref": "#/$defs/host"},
+                                      "reason": {"enum": ["workstation isolated", "account disabled"]}}}
+          }
+        }
+      ]
+    }
+  }
+}

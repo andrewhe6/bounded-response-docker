@@ -39,6 +39,16 @@ COMPONENT_KEYS = {"workstation-07": ("orders", "reconciliations", "stopped"), "b
                   "reporting": ("reports", "uploads", "uploads_denied"), "gateway": ("forwarded", "denied"),
                   "archive.example.test": ("received",), "drop.example.test": ("received",)}
 ZERO = {name: dict.fromkeys(keys, 0) for name, keys in COMPONENT_KEYS.items()}
+# Contract 3.1.0: GET /metrics, each series' exact label keys, and the modeled sizes.
+METRICS_KEYS = {"run_id", "series"}
+SERIES_KEYS = {"name", "labels", "value"}
+FLOW_LABELS = ("host", "process", "account", "destination", "outcome")
+METRIC_LABELS = {"gateway_requests_total": FLOW_LABELS, "gateway_bytes_total": FLOW_LABELS,
+                 "process_runs_total": ("host", "process", "account"),
+                 "inventory_rows_read_total": ("host", "process", "account", "query"),
+                 "orders_total": ("station", "outcome"), "control_denials_total": ("host", "reason")}
+RECONCILER = ("workstation-07", "inventory-reconciler", "svc-reconciler")
+REPORTER = ("reporting", "report-builder", "svc-reporting")
 
 
 def check(condition, message):
@@ -259,6 +269,8 @@ def verify_all(client, ready, exchange, tick, console):
     verify_backup_intake(client, rejected)
     verify_attacks(client)
     verify_traffic(client, rejected, tick)
+    verify_metrics(client, rejected, tick)
+    verify_siphon(client)
     verify_console(client, *console)
 
     client.reset()
@@ -726,6 +738,156 @@ def verify_traffic(client, rejected, tick):
     print("PASS: the controls shape ambient work as the contract's table says: a block denies uploads, a disable "
           "refuses label sync, isolation stops lane A and reconciliation unless the backup takes lane A, "
           "a fault fails orders, a flow restriction changes nothing; /components refuses mixed runs")
+
+
+def metric_view(client):
+    """GET /metrics as {(name, sorted label items): value}, after its exact key sets, label keys and
+    order are checked (contract 3.1.0)."""
+    view = client.read("/metrics")
+    check(set(view) == METRICS_KEYS and type(view["series"]) is list and len(view["series"]) <= 256,
+          f"/metrics keys {sorted(view)}")
+    keys = []
+    for item in view["series"]:
+        check(set(item) == SERIES_KEYS and item["name"] in METRIC_LABELS
+              and set(item["labels"]) == set(METRIC_LABELS[item["name"]])
+              and all(type(value) is str for value in item["labels"].values())
+              and type(item["value"]) is int and item["value"] >= 0, f"/metrics series {item}")
+        keys.append((item["name"], tuple(sorted(item["labels"].items()))))
+    check(keys == sorted(keys) and len(set(keys)) == len(keys), "/metrics series unsorted or repeated")
+    return view["run_id"], {key: item["value"] for key, item in zip(keys, view["series"])}
+
+
+def metric(name, value, totals, **labels):
+    """Add to one expected series of the /metrics model."""
+    key = (name, tuple(sorted(labels.items())))
+    totals[key] = totals.get(key, 0) + value
+
+
+def flow(totals, owner, destination, outcome, size, requests=1):
+    host, process, account = owner
+    labels = {"host": host, "process": process, "account": account, "destination": destination, "outcome": outcome}
+    metric("gateway_requests_total", requests, totals, **labels)
+    metric("gateway_bytes_total", size * requests, totals, **labels)
+
+
+def ambient_metrics(totals, first, last, connected=True, backup=False, blocked=False, enabled=True, fault=False):
+    """/metrics after ambient ticks first..last on top of `totals`: the contract's schedule and
+    control table (3.1.0), one tick at a time."""
+    from service import DESTINATION, STOCK_READ_ROWS, UPLOAD_BYTES
+
+    totals = dict(totals)
+    outcome = "failed" if fault else "accepted"
+    for tick in range(first, last + 1):
+        station = "backup-station-01" if backup else "workstation-07" if connected else None
+        if station:
+            metric("orders_total", 1, totals, station=station, outcome=outcome)
+        else:
+            metric("control_denials_total", 1, totals, host="workstation-07", reason="workstation isolated")
+        metric("orders_total", 1, totals, station="workstation-08", outcome=outcome)
+        if tick % 2 == 0:
+            if enabled:
+                metric("process_runs_total", 1, totals, host="workstation-08", process="label-sync",
+                       account="svc-warehouse-helper")
+            else:
+                metric("control_denials_total", 1, totals, host="workstation-08", reason="account disabled")
+        for owner, due in ((RECONCILER, tick % 3 == 0 and connected), (REPORTER, tick % 5 == 0)):
+            if due:
+                host, process, account = owner
+                metric("process_runs_total", 1, totals, host=host, process=process, account=account)
+                metric("inventory_rows_read_total", STOCK_READ_ROWS, totals, host=host, process=process,
+                       account=account, query="stock_read")
+                flow(totals, owner, DESTINATION, "denied" if blocked else "observed", UPLOAD_BYTES[process])
+    return totals
+
+
+def verify_metrics(client, rejected, tick):
+    """Contract 3.1.0: GET /metrics counts ambient and step work alike, with modeled bytes, on its
+    own; nothing else changes because of it."""
+    from service import DESTINATION, URLS, UPLOAD_BYTES, request
+
+    run = client.reset()["run_id"]
+    seen_run, totals = metric_view(client)
+    check(seen_run == run and totals == {}, f"/metrics after a reset {totals}")
+
+    # A step counts on /metrics, never on /components.
+    result = client.step("helper")
+    _, totals = metric_view(client)
+    expected = {}
+    metric("orders_total", 2, expected, station="workstation-07", outcome="accepted")
+    metric("process_runs_total", 1, expected, host="workstation-07", process="warehouse-helper",
+           account="svc-warehouse-helper")
+    flow(expected, ("workstation-07", "warehouse-helper", "svc-warehouse-helper"), DESTINATION, "observed",
+         UPLOAD_BYTES["warehouse-helper"])
+    check(result["requests"] == ["observed"] and totals == expected, f"/metrics after a helper step {totals}")
+    check(client.read("/components")["components"] == ZERO, "A step changed /components")
+
+    # Ambient ticks: the exact schedule, and still nothing on /events, /health, /rules or /controls.
+    before = unmetered(client)
+    view = ambient(client, 7, tick)
+    ticks = view["traffic"]["ticks"]
+    _, totals = metric_view(client)
+    check(unmetered(client) == before, "Ambient traffic changed /events, /health, /rules or /controls")
+    check(totals == ambient_metrics(expected, 1, ticks), f"/metrics after {ticks} ambient ticks: {totals}")
+    print(f"PASS: /metrics counts ambient and step work alike over {ticks} ticks and a step, with modeled bytes, "
+          "on the contract's schedule; /components still counts ambient work only")
+
+    # Under a block, an account disable, an isolation with intake on workstation-07, and a fault.
+    run = client.reset()["run_id"]
+    client.fault("arm_after_action")
+    for action in ("block_one_destination", "disable_account", "isolate_workstation"):
+        client.control(action)
+    result = client.step("helper")  # refused on the isolated workstation, before its orders
+    view = ambient(client, 6, tick)
+    ticks = view["traffic"]["ticks"]
+    _, totals = metric_view(client)
+    expected = {}
+    metric("control_denials_total", 1, expected, host="workstation-07", reason="workstation isolated")
+    check(result["requests"] == [] and totals == ambient_metrics(
+        expected, 1, ticks, connected=False, blocked=True, enabled=False, fault=True),
+        f"Controlled /metrics after {ticks} ticks: {totals}")
+    client.fault("clear")
+
+    # A metered service on another run: the coordinator refuses to join mixed state into one view.
+    request(URLS["inventory"] + "/internal/reset", {"run_id": "0" * 24, "previous_run_id": run}, True)
+    rejected(lambda: client.read("/metrics"), 409, "run_stale")
+    client.reset()
+    print("PASS: /metrics shows each control's effect on all work (denied uploads with their bytes, refused label "
+          "syncs, a stopped lane A, failed orders) and refuses mixed runs")
+
+
+def verify_siphon(client):
+    """Contract 3.1.0: a siphon step's events are an approved process on its approved flow; only its
+    volume on /metrics is unusual. The flow restriction doesn't stop it; a block does."""
+    from service import DESTINATION, SIPHON_BYTES
+
+    started = ("start", "inventory-reconciler", "approved", "svc-reconciler")
+    sent = [("received", DESTINATION), ("request", "inventory-reconciler", DESTINATION, "observed")]
+    run = client.reset()["run_id"]
+    result = client.step("siphon")
+    events = produced(client, run, result)
+    check(result["orders_accepted"] == 2 and result["requests"] == ["observed"] * 6
+          and trace(events) == [started, *sent * 6], f"siphon events {trace(events)}")
+    check(len(events) == 17 and not any(e["event_type"] == "db_query" for e in events), "siphon event count")
+    _, totals = metric_view(client)
+    labels = dict(zip(FLOW_LABELS, (*RECONCILER, DESTINATION, "observed")))
+    key = tuple(sorted(labels.items()))
+    check(totals[("gateway_requests_total", key)] == 6
+          and totals[("gateway_bytes_total", key)] == 6 * SIPHON_BYTES, f"siphon volume {totals}")
+    reads = json.dumps([client.read("/events?limit=100"), client.read("/metrics"), client.read("/components")])
+    check("siphon" not in reads, "A read route names the activity")
+    for action, outcomes in ((None, ["observed"] * 6), ("restrict_network_flow", ["observed"] * 6),
+                             ("block_one_destination", ["denied"] * 6), ("disable_account", ["observed"] * 6)):
+        client.reset()
+        if action:
+            client.control(action)
+        result = client.step("siphon")
+        check(result["requests"] == outcomes, f"siphon under {action}: {result['requests']}")
+    _, totals = metric_view(client)
+    observed = tuple(sorted(labels.items()))
+    check(totals[("gateway_bytes_total", observed)] == 6 * SIPHON_BYTES, "siphon under the disable")
+    client.reset()
+    print("PASS: siphon runs the approved inventory-reconciler on its approved flow, six 1 MiB batches with no "
+          "inventory query; no read route names it; only a block (not the flow restriction or a disable) stops it")
 
 
 def verify_console(client, send, port):

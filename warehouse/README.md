@@ -48,9 +48,10 @@ inside the `orders` container. Notes for agent developers are in the agent
 repository's
 [docs/warehouse-integration.md](https://github.com/andrewhe6/bounded-response-agent/blob/main/docs/warehouse-integration.md).
 
-**Contract version.** This lab implements API version 3.0.0
-(`warehouse-v3.0.0`): seven services, a run at boot, ambient business traffic
-metered on `GET /components`, and the `stager`, `drop` and `compromise`
+**Contract version.** This lab implements API version 3.1.0
+(`warehouse-v3.1.0`): seven services, a run at boot, ambient business traffic
+metered on `GET /components`, labeled counters of all work with modeled bytes on
+`GET /metrics` (3.1.0), and the `stager`, `drop`, `compromise` and `siphon`
 attacks, on top of version 2's six response controls with their reversals and
 the `restart_order_service` repair. Run the agent against the lab tag its
 README pins.
@@ -65,12 +66,13 @@ Run these from this folder as `docker compose exec -T orders python demo.py
 | `console` | Prints this lab boot's link to the operator console |
 | `attack exfil`, `burst`, `covered-burst`, `tamper` | Triggers one suspicious activity, for the agent's automatic watch to detect: an unapproved helper upload, three uploads in one step, a bulk upload under an approved change (a benign lookalike), or a block applied outside the agent |
 | `attack stager`, `drop`, `compromise` | 3.0.0's attacks: an unknown `archive-sync` exports the inventory and uploads it to the archive; the helper uploads to a second site, `drop.example.test`; or both at once, with a third unknown process. Every attack starts a new run first when the lab has none or the current run lacks room for the agent's verification |
+| `attack siphon` | 3.1.0's attack: the approved `inventory-reconciler` uploads six oversized batches to the archive on its approved flow. Its events look routine; only `/metrics` shows the volume |
 | `traffic on`, `traffic off` | Turns the ambient business traffic on or off |
 | `scenario normal`, `suspicious`, `benign_bulk`, `verification_failure` | Starts a new run and performs three steps of that kind |
-| `step orders`, `helper`, `bulk`, `reconcile`, `stager`, `drop`, `compromise` | Performs one more step |
+| `step orders`, `helper`, `bulk`, `reconcile`, `stager`, `drop`, `compromise`, `siphon` | Performs one more step |
 | `control <action>` | Applies one of the eleven controls, for example `block_one_destination`, or the repair `restart_order_service`, which is refused while the order service runs |
 | `fault arm_after_action`, `fault clear` | Arms an order-service fault for the next forward control, or clears it |
-| `ready`, `health`, `rules`, `controls`, `components`, `events --limit 100` | Reads the lab's state |
+| `ready`, `health`, `rules`, `controls`, `components`, `metrics`, `events --limit 100` | Reads the lab's state |
 | `reset` | Starts a new, empty run |
 
 A run allows at most 120 steps. The lab starts a run by itself when it boots;
@@ -108,8 +110,8 @@ Seven containers share one image:
 | `reporting` | Builds periodic reports and uploads them to the archive |
 
 - Only `orders` publishes ports, each on loopback: **8765** for reads
-  (`/ready`, `/events`, `/health`, `/rules`, `/controls`, `/components`, no
-  credential), **8766** for authenticated controls and operator actions, and
+  (`/ready`, `/events`, `/health`, `/rules`, `/controls`, `/components`,
+  `/metrics`, no credential), **8766** for authenticated controls and operator actions, and
   **8767** for the operator console. The full API, version 3, is in
   [contract/](contract/README.md); `/ready` reports its `contract_version`.
   The console is outside the API, and the agent never uses it.
@@ -118,6 +120,9 @@ Seven containers share one image:
   upload and a report. It shows on `/components` only, while steps, attacks,
   controls and probes are itemized events. This is a modeling simplification:
   it keeps the evidence a consumer reads small and stable.
+- **All work is counted** (3.1.0). `/metrics` keeps labeled counters of every
+  service's work, ambient and step alike, with a modeled size for each upload,
+  so a consumer can learn normal rates and spot volume no single event shows.
 - The control credential is generated at boot inside the lab's volume and
   rotates on restart. It never leaves the containers or appears in the read API.
   The console has its own per-boot token, which `demo.py console` prints in a

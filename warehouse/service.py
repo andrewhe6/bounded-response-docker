@@ -25,7 +25,7 @@ ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "3.0.0"
+CONTRACT_VERSION = "3.1.0"
 # A run's capacity (3.0.0): retained events, steps, and itemized orders the service accepts.
 RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 120, 240
 # The coordinator's peers (3.0.0 adds workstation-08, inventory and reporting).
@@ -35,11 +35,23 @@ ORDER_SERVICE = "order-service"
 # each lane; every 2nd runs a label sync on workstation-08, every 3rd a reconciliation upload from
 # workstation-07, and every 5th a report from reporting.
 LABEL_SYNC_EVERY, RECONCILE_EVERY, REPORT_EVERY = 2, 3, 5
-# The ambient uploaders, which the gateway meters on /components and never logs.
-UPLOADERS = ("inventory-reconciler", "report-uploader")
+# The ambient uploaders, which the gateway meters on /components and /metrics and never logs.
+UPLOADERS = ("inventory-reconciler", "report-builder")
 # GET /components (3.0.0) lists these components, in this order, joined from these services.
 COMPONENTS = (ASSET, BACKUP, LANE_B, ORDER_SERVICE, "inventory", "reporting", "gateway", DESTINATION, DROP)
 METERED = ("workstation", "workstation-08", "inventory", "reporting", "gateway", "external")
+# 3.1.0: GET /metrics. Each service keeps labeled counters of all its work, ambient and step alike,
+# and the coordinator joins them like /components. Who runs each modeled process, as (host, account):
+PROCESS_OWNERS = {"inventory-reconciler": (ASSET, "svc-reconciler"), "report-builder": ("reporting", "svc-reporting"),
+                  "label-sync": (LANE_B, ACCOUNT), "warehouse-helper": (ASSET, ACCOUNT),
+                  "archive-sync": (ASSET, "svc-archive-sync"), "update-agent": (ASSET, "svc-update")}
+# The modeled size of one upload through the gateway, by process; a siphon batch is far larger.
+UPLOAD_BYTES = {"inventory-reconciler": 8192, "report-builder": 16384, "warehouse-helper": 262144,
+                "archive-sync": 2097152}
+SIPHON_BYTES = 1048576
+# Rows of the stock table an ambient stock read returns (the baseline allows up to 100).
+STOCK_READ_ROWS = 100
+MAX_SERIES = 256
 # /control pairs: action -> (peer that applies it, exact target). The first four report the
 # peer's own state as before/after; the others report two /controls views (contract 2.1.0).
 CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
@@ -74,7 +86,11 @@ ACTIVITIES = {"orders": (),
               "stager": (("archive-sync", (DESTINATION,) * 2),),
               "drop": (("warehouse-helper", (DROP,)),),
               "compromise": (("warehouse-helper", (DESTINATION, DROP)), ("archive-sync", (DESTINATION,)),
-                             ("update-agent", ()))}
+                             ("update-agent", ())),
+              # 3.1.0: the approved reconciler, on its approved flow, uploads six oversized batches.
+              "siphon": (("inventory-reconciler", (DESTINATION,) * 6),)}
+# The upload size a step activity gives a process, where it isn't the process's usual size.
+ACTIVITY_BYTES = {("siphon", "inventory-reconciler"): SIPHON_BYTES}
 # Which processes may send to each destination through the gateway.
 SENDERS = {DESTINATION: ("warehouse-helper", "inventory-reconciler", "archive-sync"), DROP: ("warehouse-helper",)}
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
@@ -128,6 +144,22 @@ def request(url, body=None, authenticated=False):
         raise Rejected(503, "Peer unavailable", "peer_unavailable", peer_name(url)) from exc
 
 
+def count(metrics, name, value=1, **labels):
+    """Add to one of this service's labeled /metrics counters (3.1.0)."""
+    key = (name, tuple(sorted(labels.items())))
+    metrics[key] = metrics.get(key, 0) + value
+
+
+def series(metrics):
+    """A service's counters as /metrics series, sorted by name, then labels."""
+    return [{"name": name, "labels": dict(labels), "value": value}
+            for (name, labels), value in sorted(metrics.items())]
+
+
+def series_key(item):
+    return item["name"], sorted(item["labels"].items())
+
+
 def peer_name(url):
     return next((name for name, base in URLS.items() if url.startswith(base + "/")), None)
 
@@ -148,6 +180,7 @@ class Lab:
         self.backup = False  # order intake on backup-station-01 instead of workstation-07
         self.blocked = self.restricted = self.fault = self.armed = False
         self.ambient = self.zero_counters()
+        self.metrics = {}  # this service's /metrics counters (3.1.0), ambient and step work
         if role == "orders":
             TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
             TOKEN_PATH.write_text(secrets.token_urlsafe(32), encoding="utf-8")
@@ -253,12 +286,27 @@ class Lab:
             return {"run_id": self.run_id, "traffic": self.traffic.view(),
                     "components": {name: joined[name] for name in COMPONENTS}}
 
+    def metrics_view(self):
+        """GET /metrics (3.1.0): every service's labeled counters, one run only."""
+        stale = "Run is stale or reset is incomplete"
+        require(self.active, stale, 409, "run_stale")
+        parts = [request(URLS[peer] + "/metrics") for peer in METERED]
+        with self.lock:
+            # Answer only while every service is on this run; never mix runs in one view.
+            require(all(part["run_id"] == self.run_id for part in parts), stale, 409, "run_stale")
+            joined = sorted([*(item for part in parts for item in part["series"]), *series(self.metrics)],
+                            key=series_key)
+            require(len(joined) <= MAX_SERIES, "Service unavailable", 503, "unavailable")
+            return {"run_id": self.run_id, "series": joined}
+
     def get(self, path, query, control=False):
         require(not control, "No read routes on control listener", 404)
         if path == "/controls" and self.role == "orders":
             return self.controls()
         if path == "/components" and self.role == "orders":
             return self.components()
+        if path == "/metrics" and self.role == "orders":
+            return self.metrics_view()
         if path == "/ready":
             result = {"ready": True, "service": self.role, "run_id": self.run_id}
             if self.role == "orders":
@@ -276,6 +324,9 @@ class Lab:
             if path == "/components" and self.role in {"workstation", "gateway", "external"}:
                 # A peer's own ambient counters; the coordinator joins them (3.0.0).
                 return {"run_id": self.run_id, **{name: dict(c) for name, c in self.ambient.items()}}
+            if path == "/metrics" and self.role in {"workstation", "gateway", "external"}:
+                # A peer's own labeled counters; the coordinator joins them (3.1.0).
+                return {"run_id": self.run_id, "series": series(self.metrics)}
             if path == "/rules" and self.role == "gateway":
                 return {"run_id": self.run_id, "destination": DESTINATION,
                         "blocked": self.blocked}
@@ -309,8 +360,9 @@ class Lab:
             self.sequence = self.dropped = self.processed = self.steps = 0
             self.fault = self.armed = False
             self.account_enabled = True
-            # Every /components counter restarts with the run; the traffic stays on or off.
+            # Every /components and /metrics counter restarts with the run; the traffic stays on or off.
             self.ambient = self.zero_counters()
+            self.metrics = {}
             self.traffic.ticks = 0
         for peer in PEERS:
             previous = request(URLS[peer] + "/ready")["run_id"]
@@ -463,16 +515,31 @@ class Lab:
             # Lane A: one order from the active intake station.
             station = BACKUP if self.backup else ASSET
             counters[station]["orders"] += 1
-            request(URLS["orders"] + "/internal/intake", {"run_id": self.run_id, "station": station}, True)
+            result = request(URLS["orders"] + "/internal/intake", {"run_id": self.run_id, "station": station}, True)
+            count(self.metrics, "orders_total", station=station,
+                  outcome="accepted" if result["accepted"] else "failed")
         else:
             counters[ASSET]["stopped"] += 1  # isolated while intake is still on workstation-07
+            count(self.metrics, "control_denials_total", host=ASSET, reason="workstation isolated")
         if body["tick"] % RECONCILE_EVERY == 0 and self.connected:
             # The approved reconciler reads stock and uploads it to the archive.
-            request(URLS["inventory"] + "/internal/read", {"run_id": self.run_id}, True)
+            count(self.metrics, "process_runs_total", host=ASSET, process="inventory-reconciler",
+                  account="svc-reconciler")
+            request(URLS["inventory"] + "/internal/read", {"run_id": self.run_id, "process": "inventory-reconciler"},
+                    True)
             counters[ASSET]["reconciliations"] += 1
             request(URLS["gateway"] + "/internal/upload", {"run_id": self.run_id, "process": "inventory-reconciler"},
                     True)
         return {"run_id": self.run_id}
+
+    def metered(self, process, destination, outcome, size=None):
+        """The gateway counts one request and its modeled bytes on /metrics (3.1.0)."""
+        host, account = PROCESS_OWNERS[process]
+        labels = {"host": host, "process": process, "account": account, "destination": destination,
+                  "outcome": outcome}
+        count(self.metrics, "gateway_requests_total", **labels)
+        count(self.metrics, "gateway_bytes_total", UPLOAD_BYTES[process] if size is None else size, **labels)
+        return {"outcome": outcome}
 
     def post(self, path, body, control=False):
         if control:
@@ -491,6 +558,7 @@ class Lab:
                 self.account_enabled, self.backup = True, False
                 self.steps = self.received = 0
                 self.ambient = self.zero_counters()
+                self.metrics = {}
                 return {"run_id": self.run_id}
             self.current(body)
             if self.role == "orders":
@@ -540,12 +608,15 @@ class Lab:
                     station = BACKUP if self.backup else ASSET
                     if not self.connected and not self.backup:
                         self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
+                        count(self.metrics, "control_denials_total", host=ASSET, reason="workstation isolated")
                         return {"run_id": self.run_id, "orders_accepted": 0, "requests": []}
                     accepted = 0
                     for index in range(2):
                         result = request(URLS["orders"] + "/internal/order", {
                             "run_id": self.run_id, "order_id": f"order-{self.steps:02d}-{index}"}, True)
                         accepted += int(result["accepted"])
+                        count(self.metrics, "orders_total", station=station,
+                              outcome="accepted" if result["accepted"] else "failed")
                         self.emit(station, "network_connection", {"destination": "order-service",
                                   "process": "fulfillment-client", "connection": "completed"})
                     replies = []
@@ -553,6 +624,7 @@ class Lab:
                     if processes and not self.connected:
                         # Every activity beyond orders still needs a connected workstation-07.
                         self.emit(ASSET, "control_denial", {"reason": "workstation isolated"}, "denied")
+                        count(self.metrics, "control_denials_total", host=ASSET, reason="workstation isolated")
                         processes = ()
                     for process, destinations in processes:
                         approved, account = PROCESSES[process]
@@ -560,16 +632,20 @@ class Lab:
                             # The helper runs as the disabled account: it never starts and sends nothing.
                             # Processes that run as other accounts are unaffected.
                             self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
+                            count(self.metrics, "control_denials_total", host=ASSET, reason="account disabled")
                             continue
                         self.emit(ASSET, "process_start", {"process": process, "approved_status": approved,
                                                            "account": account, "modeled": True})
+                        count(self.metrics, "process_runs_total", host=ASSET, process=process, account=account)
+                        size = ACTIVITY_BYTES.get((body["activity"], process), UPLOAD_BYTES.get(process, 0))
                         if process == "archive-sync":
                             # 3.0.0: it exports the whole stock table, and the inventory records the query.
                             request(URLS["inventory"] + "/internal/export", {
                                 "run_id": self.run_id, "process": process, "account": account, "host": ASSET}, True)
                         for destination in destinations:
                             result = request(URLS["gateway"] + "/internal/request", {
-                                "run_id": self.run_id, "destination": destination, "process": process}, True)
+                                "run_id": self.run_id, "destination": destination, "process": process,
+                                "bytes": size}, True)
                             replies.append(result["outcome"])
                     return {"run_id": self.run_id, "orders_accepted": accepted, "requests": replies}
             if self.role == "gateway":
@@ -580,14 +656,14 @@ class Lab:
                     require(body["process"] in UPLOADERS)
                     if self.blocked:
                         self.ambient["gateway"]["denied"] += 1
-                        return {"outcome": "denied"}
+                        return self.metered(body["process"], DESTINATION, "denied")
                     self.ambient["gateway"]["forwarded"] += 1
                     try:
                         request(URLS["external"] + "/internal/deliver", {
                             "run_id": self.run_id, "destination": DESTINATION}, True)
                     except Rejected:
-                        return {"outcome": "failed"}
-                    return {"outcome": "observed"}
+                        return self.metered(body["process"], DESTINATION, "failed")
+                    return self.metered(body["process"], DESTINATION, "observed")
                 if path == "/internal/control":
                     exact(body, ["run_id", "action", "target"])
                     require(type(body["action"]) is str
@@ -598,10 +674,11 @@ class Lab:
                     self.blocked = body["action"] == "block_one_destination"
                     return {"run_id": self.run_id, "destination": DESTINATION, "blocked": self.blocked}
                 if path == "/internal/request":
-                    exact(body, ["run_id", "destination", "process"])
+                    exact(body, ["run_id", "destination", "process", "bytes"])
                     destination, process = body["destination"], body["process"]
                     require(destination in SENDERS, "Unknown destination")
                     require(process in SENDERS[destination])
+                    require(type(body["bytes"]) is int and 0 < body["bytes"] <= 4 * SIPHON_BYTES)
                     # A block denies every archive request; a flow restriction only the helper's.
                     # Neither applies to the drop site (3.0.0).
                     denied = destination == DESTINATION and (
@@ -616,7 +693,7 @@ class Lab:
                     self.emit("gateway", "network_connection", {
                         "destination": destination, "process": process,
                         "connection": "completed" if outcome == "observed" else outcome}, outcome)
-                    return {"outcome": outcome}
+                    return self.metered(process, destination, outcome, body["bytes"])
             if self.role == "external" and path == "/internal/deliver":
                 # 3.0.0: an ambient delivery, metered and never logged.
                 exact(body, ["run_id", "destination"])
