@@ -17,11 +17,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APPS = ("warehouse", "orders", "portal")
 # 8000 is the agent's dashboard. The warehouse lab owns 8765 (read API), 8766
-# (control API) and 8767 (its operator console); the document portal owns 8775
-# (the agent contract's reads), 8776 (its controls, with provisioned identities)
-# and 8777 (its operator console). No other app may publish an owned port.
+# (control API), 8767 (its operator console) and 8769 (its agent-contract
+# adapter, 3.2.0); the document portal owns 8775 (the agent contract's reads),
+# 8776 (its controls, with provisioned identities) and 8777 (its operator
+# console). No other app may publish an owned port.
 AGENT_PORTS = {8000}
-OWNED = {"warehouse": {8765, 8766, 8767}, "portal": {8775, 8776, 8777}}
+OWNED = {"warehouse": {8765, 8766, 8767, 8769}, "portal": {8775, 8776, 8777}}
 
 SERVICE = re.compile(r"^  ([A-Za-z0-9_.-]+):\s*(#.*)?$")
 INLINE = re.compile(r"^    ports:\s*\[(.*)\]\s*(#.*)?$")

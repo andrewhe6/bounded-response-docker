@@ -1,7 +1,10 @@
 # Lab guide
 
 Detailed operating notes for the lab, moved from the README on 2026-11-10 and
-updated for API version 3.1.0 on 2026-11-18. The [README](../README.md) has the
+updated for API version 3.1.0 on 2026-11-18. Version 3.2.0 (2026-11-19) changes
+nothing described here; it adds the optional agent-contract adapter and its
+scoped identity, which the [README](../README.md) and the
+[contract](../contract/README.md#what-changed-in-320) describe. The README has the
 quick start and a short summary. Run every command here from the `warehouse/`
 folder.
 

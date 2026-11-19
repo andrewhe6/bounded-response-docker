@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-contract-v1/error.schema.json",
+  "title": "Any failure",
+  "description": "A short, safe error code and message; never exception text, a token or a scenario.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "error"
+  ],
+  "properties": {
+    "error": {
+      "enum": [
+        "invalid_request",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "operation_conflict",
+        "stale_run",
+        "invalid_target",
+        "unknown_action",
+        "unavailable",
+        "no_run"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  }
+}

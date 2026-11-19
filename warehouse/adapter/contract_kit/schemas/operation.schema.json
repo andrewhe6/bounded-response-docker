@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-contract-v1/operation.schema.json",
+  "title": "GET /operations/{operation_id}",
+  "description": "What became of one control or probe operation, by the ID the agent sent with it; read-only, for reconciliation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "deployment_id",
+    "run_id",
+    "operation_id",
+    "state",
+    "action",
+    "target",
+    "control_event_id",
+    "in_effect"
+  ],
+  "properties": {
+    "deployment_id": {
+      "$ref": "#/$defs/deployment_id"
+    },
+    "run_id": {
+      "$ref": "#/$defs/run_id"
+    },
+    "operation_id": {
+      "$ref": "#/$defs/operation_id"
+    },
+    "state": {
+      "enum": [
+        "applied",
+        "refused",
+        "pending",
+        "not_found"
+      ]
+    },
+    "action": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
+    "target": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "control_event_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z][a-z0-9]{1,7}-[0-9]{6,12}$"
+    },
+    "in_effect": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  },
+  "$defs": {
+    "deployment_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{3,63}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{5,63}$"
+    },
+    "operation_id": {
+      "type": "string",
+      "pattern": "^OP-[0-9A-F]{12}$"
+    }
+  }
+}

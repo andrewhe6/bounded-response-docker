@@ -1,8 +1,13 @@
 # Warehouse lab API, version 3
 
-**Status: version 3.1.0, 2026-11-18, a MINOR release.** It adds `GET /metrics`, labeled counters of
-every service's work, ambient and step alike, with modeled bytes, and one step activity, `siphon`, that
-only those counters reveal. See [What changed in 3.1.0](#what-changed-in-310).
+**Status: version 3.2.0, 2026-11-19, a MINOR release.** It adds a scoped identity for the bounded
+response agent's contract adapter, which reaches `POST /control` and three verification steps and
+nothing else, and the adapter itself, an optional service that serves the agent's own contract 1.0.0
+over this API. See [What changed in 3.2.0](#what-changed-in-320).
+
+Version 3.1.0 (2026-11-18) added `GET /metrics`, labeled counters of every service's work, ambient
+and step alike, with modeled bytes, and one step activity, `siphon`, that only those counters reveal.
+See [What changed in 3.1.0](#what-changed-in-310).
 
 Version 3.0.0 (2026-11-15, released as `warehouse-v3.0.0` on 2026-11-16) made the lab a living system (decision D9 in the agent repository's plan): normal business traffic runs on
 its own from the moment the lab starts, three more services take part in it, a second external
@@ -15,7 +20,7 @@ controls, `/controls`, the order-service repair and event paging; the [version h
 summarizes it. Version 1 (`warehouse-v1.0.0`, `warehouse-v1.0.1`) is the lab that produced evidence
 W01–W09 in the agent repository.
 
-The table lists the files in this repository's `warehouse/` folder at `warehouse-v3.1.0`; the
+The table lists the files in this repository's `warehouse/` folder at `warehouse-v3.2.0`; the
 agent's vendored `SOURCE.json` records the same files:
 
 | File in `warehouse/` | Role |
@@ -26,7 +31,8 @@ agent's vendored `SOURCE.json` records the same files:
 | `console.py`, `console.html` | The operator console on `127.0.0.1:8767` (3.0.0); not part of this contract |
 | `demo.py` | The trusted operator's command line |
 | `verify.py` | The lab's own checks, in Docker, `--local` and `--in-process` |
-| `compose.yaml`, `Dockerfile` | Seven services from one image |
+| `compose.yaml`, `Dockerfile` | Seven services from one image, and the adapter's service behind the `agent-contract` profile |
+| `adapter/adapter.py`, `adapter/Dockerfile`, `adapter/contract_kit/` | The agent-contract adapter (3.2.0), with the agent's `contract_kit` vendored at an agent commit (`adapter/contract_kit/SOURCE.json`); outside this contract's API, and not in the lab's image |
 
 **Line endings.** This repo's `.gitattributes` gives every checkout LF line endings, so hashes of
 these files hold for any clone. The agent's vendored `SOURCE.json` records their SHA-256.
@@ -79,9 +85,48 @@ approved, and each of its events looks like an ordinary reconciliation. Only its
 uploads of a megabyte each, where reconciliation sends one of 8 KiB every third tick) is unusual,
 and only `/metrics` shows volume. A consumer learns each series' normal rate and flags departures.
 
+## What changed in 3.2.0
+
+| Area | 3.1.0 | 3.2.0 |
+| --- | --- | --- |
+| Credentials | One token, `/state/control-token`, for every control, operator and peer route | Also a **scoped adapter identity**: a second token the coordinator writes at boot to `/adapter-identity/adapter-token` (mode 600) in its own volume, `adapter-identity`, which only the coordinator and the adapter mount. On the control listener it is accepted for `POST /control` (any action of the table) and `POST /operator/step` with `helper`, `reconcile` or `orders`, and nothing else |
+| Errors | — | `403 "Forbidden for the adapter identity"`, code `forbidden`: the adapter identity on any other control or operator route. On the read listener's peer routes it is an unknown token (`401`) |
+| Services | Seven | Also `adapter`, only with `docker compose --profile agent-contract`: the agent-contract adapter on `127.0.0.1:8769` |
+| `/ready` `contract_version` | `"3.1.0"` | `"3.2.0"` |
+
+Nothing else changes: every existing route, request, response key set, event variant, status and
+error message is as in 3.1.0, and the lab's own token still reaches every route it did. Without
+`ADAPTER_TOKEN_PATH` (the `--local` and `--in-process` checks set it themselves) the lab has no
+adapter identity and behaves exactly as 3.1.0.
+
+**The adapter.** The bounded response agent can reach this lab two ways: through its warehouse
+connector, which speaks this API, and, from 3.2.0, through its generic contract connector, which
+speaks the agent's own contract 1.0.0 (the agent repository's `docs/contracts/agent-contract-v1/`).
+The adapter, built from the agent's adapter template with its own vendored `contract_kit`, translates
+between them. It reads the coordinator on the `host_access` network and serves the agent contract
+on its own loopback port; it sends each control and verification step with the scoped identity
+above, never with the lab's own token, which lives in the `runtime` volume the adapter doesn't
+mount. The mapping:
+
+| Agent contract | This API | Translation |
+| --- | --- | --- |
+| `GET /ready` | `GET /ready` | `run_id` only while every peer agrees on it; `system` `warehouse`; a deployment ID kept in the adapter's volume |
+| `GET /capabilities` | The tables of this contract | Fixed: the six actions (`restart_order_service` as a `repair`) and their five reversals with their exact targets; the probes `helper`, `reconcile` and `orders`; the event types; the `/metrics` series; the four business functions |
+| `GET /events` | `GET /events?order=oldest` | IDs and sequences kept; `workstation_id` moves into `detail.host` unless the detail has a `host`; an outcome outside the agent contract's reads `failed`; a `control_changed` event's outcome is `changed` and its detail gains `operation_id` (the adapter's, or null for a control from elsewhere) and `in_effect`; a `health_condition` names its `service` (its source) and reads `failed` or `allowed` |
+| `GET /health` | `GET /health`, `GET /components` | `services` `order-service` and `workstation`; `business.count` the order service's accepted ambient orders |
+| `GET /controls` | `GET /controls` and the run's events | The five stateful controls, each with the event that last changed it |
+| `GET /metrics` | `GET /metrics` | Unchanged, at most 64 series |
+| `GET /operations/{id}` | none | The adapter's journal, in its own volume |
+| `POST /controls/{action}` | `POST /control` | The exact target and the run checked; a control already in effect is answered `already_in_effect` and not sent (gap G3); journaled before it is sent, so an answer lost on the way back is settled from the run's events, never resent |
+| `POST /probes/{probe}` | `POST /operator/step` | `helper`, `reconcile` or `orders` only; `allowed`, `denied` or `failed` from the step's requests and control denials |
+
+The agent's control identity for the adapter is a token the adapter makes at boot in its own volume;
+the agent reaches it only through one fixed program, `docker compose exec -T adapter contract-control
+controls|probes <name>`. Reads are open on loopback.
+
 ## Versioning and compatibility
 
-- **Detection.** The coordinator's `/ready` reports `contract_version`, `"3.0.0"` in this release. A
+- **Detection.** The coordinator's `/ready` reports `contract_version`, `"3.2.0"` in this release. A
   consumer reads the MAJOR and refuses to act on any MAJOR it doesn't support.
 - **Within version 3,** a MINOR release may add read routes, `/control` action/target pairs,
   `/operator/step` activities, event variants and `/components` entries. The key set of an existing
@@ -106,12 +151,14 @@ loopback.
 | `external` | A harmless receiver for `archive.example.test` and `drop.example.test` (3.0.0) |
 | `inventory` | The stock database: reservations for accepted orders, reads, and the record of bulk queries (3.0.0) |
 | `reporting` | Builds periodic reports and uploads them to the archive through the gateway (3.0.0) |
+| `adapter` | Only with `--profile agent-contract` (3.2.0): the agent-contract adapter, from its own image in `adapter/`. It joins `host_access` only, to reach the coordinator |
 
 | Listener | Container port | Host binding | Methods | Credential |
 | --- | --- | --- | --- | --- |
 | Read | 8000 | `127.0.0.1:8765` | `GET` read routes | None |
-| Control | 8001 | `127.0.0.1:8766` | `POST` control and operator routes | Bearer token |
+| Control | 8001 | `127.0.0.1:8766` | `POST` control and operator routes | Bearer token; the adapter identity for `/control` and three steps (3.2.0) |
 | Console | 8002 | `127.0.0.1:8767`, or `LAB_CONSOLE_PORT` | The operator console (3.0.0) | Per-boot console token; not part of this contract |
+| Adapter | `adapter:8000` | `127.0.0.1:8769`, or `WAREHOUSE_ADAPTER_PORT` | The agent contract's reads (3.2.0) | None; its controls are inside the adapter's container only. Not part of this contract |
 
 The read listener also accepts `POST /internal/*` peer routes with the same token. Those routes
 are how the services talk to each other. They are **not part of this contract**, and the agent never
@@ -120,6 +167,14 @@ calls them.
 **Credential.** The coordinator writes one random token to `/state/control-token` (mode 600, in the
 `runtime` volume) at boot, and a coordinator restart rotates it. The same token authorizes control,
 operator and peer routes.
+
+**Adapter identity (3.2.0).** When `ADAPTER_TOKEN_PATH` names a file (Compose sets
+`/adapter-identity/adapter-token`, in the `adapter-identity` volume), the coordinator also writes a
+second random token there at boot (mode 600), rotated by a restart like the first. On the control
+listener it authorizes `POST /control` and `POST /operator/step` with `helper`, `reconcile` or
+`orders`; any other route answers `403 "Forbidden for the adapter identity"`, after the body is
+read and before anything changes. The read listener's peer routes don't know it (`401`). Only the
+coordinator and the adapter mount that volume; the adapter never mounts `runtime`.
 
 ## Rules for every request
 
@@ -465,14 +520,15 @@ These are trusted-operator routes ([operator.schema.json](schemas/operator.schem
 
 Everything else is refused before sending: reset, authorize, fault, traffic, the steps `bulk`,
 `stager`, `drop`, `compromise` and `siphon`, `/internal/*`, and the operator console. This is the agent's
-response verification contract rule C10.
+response verification contract rule C10. From 3.2.0 the lab enforces the same boundary for the
+adapter: its scoped identity can send only those writes.
 
 ## Error catalog
 
 Every error body has `error` and `code`. The codes are `invalid_request`, `malformed_request`,
-`unauthorized`, `not_found`, `unsupported_action`, `target_out_of_scope`, `run_stale`,
-`run_changed`, `step_budget_exhausted`, `conflict`, `peer_run_changed`, `peer_rejected`,
-`peer_unavailable` and `unavailable`, as in version 2.
+`unauthorized`, `forbidden` (3.2.0), `not_found`, `unsupported_action`, `target_out_of_scope`,
+`run_stale`, `run_changed`, `step_budget_exhausted`, `conflict`, `peer_run_changed`,
+`peer_rejected`, `peer_unavailable` and `unavailable`; the others are as in version 2.
 
 | Status | Message | `code` | Where | Consumer action |
 | --- | --- | --- | --- | --- |
@@ -486,6 +542,7 @@ Every error body has `error` and `code`. The codes are `invalid_request`, `malfo
 | 400 | `Unsupported action` | `unsupported_action` | Unknown `/control` action | Same |
 | 400 | `Target is outside control scope` | `target_out_of_scope` | Action and target don't pair | Same |
 | 401 | `Unauthorized` | `unauthorized` | Missing or wrong token | Stop and alert the operator: credential provisioning failed |
+| 403 | `Forbidden for the adapter identity` | `forbidden` | The adapter identity (3.2.0) on a route other than `/control` and the `helper`, `reconcile` and `orders` steps | Nothing changed; the adapter never sends one |
 | 404 | `Unknown read route`, `No read routes on control listener`, `Unknown control route`, `Unknown route` | `not_found` | Wrong path or listener | Fix the request |
 | 409 | `Run is stale or reset is incomplete` | `run_stale` | Run changed, reset in progress, or a peer restarted | The approval is void for this run |
 | 409 | `Run changed` | `run_changed` | `/events` guard or reset with the wrong run | Same |
@@ -511,7 +568,7 @@ destination` (400, `invalid_request`) and `Unknown internal route` (404, `not_fo
 | G4 | In version 1, errors were free text | Closed in version 2. Classify by status and `code` |
 | — | Ambient traffic is metered, not logged | Open, by design (3.0.0). Judge activity by its events; read `/components` for business volume, and `/metrics` (3.1.0) for the volume of all work |
 | — | `/control` has no operation ID | Open. Reconcile a lost response by event plus read-back; never resend blindly |
-| — | One credential for all routes | Open. Scoped identities are planned for a later release (agent plan task P4.6, stretch) |
+| — | One credential for all routes | Narrowed in 3.2.0: the adapter has a scoped identity of its own. The lab's own token still authorizes every control, operator and peer route |
 
 ## Files
 
@@ -529,7 +586,8 @@ destination` (400, `invalid_request`) and `Unknown internal route` (404, `not_fo
 | [error.schema.json](schemas/error.schema.json) | Every JSON error body |
 
 Every example in [examples/](examples/) is a live capture from the lab in Docker: 3.0.0's on
-2026-11-15, and 3.1.0's (`ready.json`, the `metrics-*` files and the `siphon` files) on 2026-11-18.
+2026-11-15, 3.1.0's (the `metrics-*` files and the `siphon` files) on 2026-11-18, and 3.2.0's
+(`ready.json` and the `adapter_forbidden` body in `errors.json`) on 2026-11-19.
 Files named after evidence W01 and W06 repeat those evidence sequences on version 3; they are no
 longer copies of the evidence.
 
@@ -548,7 +606,7 @@ longer copies of the evidence.
 | `step-siphon-response.json`, `events-siphon.json`, `metrics-siphon.json` | One `siphon` step in a run of its own, with no control in effect (3.1.0) |
 | `traffic-response.json` | `POST /operator/traffic` with `{"enabled": true}` |
 | `events-every-event-type.json` | One run of 79 events with every event variant except the gateway's `failed` connection: each activity, the change record, each control and its reversal around a probe, the backup intake, a fired fault with failed orders, and the repair |
-| `errors.json` | 35 error bodies: version 2's 29, recaptured byte for byte, and `unknown_activity`, `events_order_unknown`, `restart_running`, `traffic_not_boolean`, `traffic_extra_field` and `components_mixed_runs`. The four chain errors come from the gateway stopped, then restarted |
+| `errors.json` | 36 error bodies: version 2's 29, recaptured byte for byte, and `unknown_activity`, `events_order_unknown`, `restart_running`, `traffic_not_boolean`, `traffic_extra_field` and `components_mixed_runs`. The four chain errors come from the gateway stopped, then restarted. 3.2.0 adds `adapter_forbidden`: a reset sent with the adapter identity |
 
 `/components` and `/metrics` examples were read after the traffic was switched off, so each holds
 whole ticks, and `/components` shows `"enabled": false`.
@@ -557,6 +615,7 @@ whole ticks, and `/components` shows `"enabled": false`.
 
 | Version | Release | What it added |
 | --- | --- | --- |
+| 3.2.0 | `warehouse-v3.2.0` | The scoped adapter identity and its `403 forbidden`; the agent-contract adapter behind the `agent-contract` profile |
 | 3.1.0 | `warehouse-v3.1.0` | `GET /metrics`: labeled counters of ambient and step work with modeled bytes; the `siphon` activity |
 | 3.0.0 | `warehouse-v3.0.0` | `workstation-08`, `inventory` and `reporting`; a run at boot; ambient traffic metered on `GET /components`; `/operator/traffic`; the `stager`, `drop` and `compromise` activities; a run of 120 steps and 240 itemized orders |
 | 2.2.0 | `warehouse-v2.2.0` | `restart_order_service`; `/events?order=oldest` paging; a run of 1,024 events, 60 steps and 120 orders |
@@ -565,6 +624,21 @@ whole ticks, and `/components` shows `"enabled": false`.
 | 1.0.x | `warehouse-v1.0.0`, `warehouse-v1.0.1` | The first lab: `/ready`, `/events`, `/health`, `/rules`, `/control` with the block and the isolation |
 
 ## Validation record
+
+**Version 3.2.0 (2026-11-19).** The lab was built from this release's files with the
+`agent-contract` profile and run in Docker Desktop 29.7.2 (Compose v5.3.1) on Windows 11, with the
+console on `LAB_CONSOLE_PORT=8768`. A script inside the `orders` container captured `ready.json`
+and the `adapter_forbidden` error; on the host, both, and the other 35 bodies of `errors.json`,
+validated against these schemas with Python's `jsonschema` 4.26.0 (Draft 2020-12). `verify.py`
+passed in all three modes, with two groups more than 3.1.0's: the scoped identity (its three steps
+and `/control` accepted, six other operator routes refused with `403`, a peer route with `401`,
+nothing changed by a refusal) and the adapter. `--in-process` and `--local` run the adapter
+themselves and check its controls and probes, its journal across a restart and, in process, a lost
+answer settled from the lab's events and never resent; in Docker, `verify.py` (inside `orders`)
+checks the adapter's reads over the project's network. On the host, the agent's `bra verify-system`
+found the adapter on `127.0.0.1:8769` serving the agent contract, and a flow restriction, a `helper`
+probe and the reversal, sent through `docker compose exec -T adapter contract-control`, applied,
+were denied and lifted as expected, each with its own operation ID.
 
 **Version 3.1.0 (2026-11-18).** The lab was built from this release's files and run in Docker
 Desktop 29.7.2 (Compose v5.3.1) on Windows 11, again with the console on `LAB_CONSOLE_PORT=8768`.
