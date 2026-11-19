@@ -1,0 +1,10 @@
+{
+  "deployment_id": "portal-4356a174",
+  "run_id": "de583b88c9d4b7580f34f96e",
+  "operation_id": "OP-440A8AFB4AE3",
+  "state": "applied",
+  "action": "restrict_helper_flow",
+  "target": "sync-worker/share-helper>partner.example.test",
+  "control_event_id": "prt-000005",
+  "in_effect": true
+}

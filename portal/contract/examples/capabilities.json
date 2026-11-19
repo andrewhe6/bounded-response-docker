@@ -1,0 +1,155 @@
+{
+  "deployment_id": "portal-4356a174",
+  "run_id": "de583b88c9d4b7580f34f96e",
+  "actions": [
+    {
+      "name": "restrict_helper_flow",
+      "kind": "restrict_flow",
+      "target": "sync-worker/share-helper>partner.example.test",
+      "reversal": "allow_helper_flow",
+      "reverses": null,
+      "disruption": 1,
+      "description": "The sync worker refuses share-helper's uploads to partner.example.test; nothing else changes."
+    },
+    {
+      "name": "revoke_reporting_key",
+      "kind": "revoke_credential",
+      "target": "key-reporting",
+      "reversal": "restore_reporting_key",
+      "reverses": null,
+      "disruption": 2,
+      "description": "Refuse every request made with key-reporting: the scheduled reports stop."
+    },
+    {
+      "name": "block_partner_destination",
+      "kind": "block_destination",
+      "target": "partner.example.test",
+      "reversal": "unblock_partner_destination",
+      "reverses": null,
+      "disruption": 3,
+      "description": "The sync worker refuses every upload to partner.example.test: the partner sync stops too."
+    },
+    {
+      "name": "set_read_only",
+      "kind": "degrade",
+      "target": "portal-api",
+      "reversal": "set_read_write",
+      "reverses": null,
+      "disruption": 4,
+      "description": "Refuse every upload, overwrite and delete; reads and the partner sync continue."
+    },
+    {
+      "name": "allow_helper_flow",
+      "kind": "reversal",
+      "target": "sync-worker/share-helper>partner.example.test",
+      "reversal": null,
+      "reverses": "restrict_helper_flow",
+      "disruption": 0,
+      "description": "Allow share-helper's uploads to partner.example.test again."
+    },
+    {
+      "name": "restore_reporting_key",
+      "kind": "reversal",
+      "target": "key-reporting",
+      "reversal": null,
+      "reverses": "revoke_reporting_key",
+      "disruption": 0,
+      "description": "Accept key-reporting again."
+    },
+    {
+      "name": "unblock_partner_destination",
+      "kind": "reversal",
+      "target": "partner.example.test",
+      "reversal": null,
+      "reverses": "block_partner_destination",
+      "disruption": 0,
+      "description": "Allow uploads to partner.example.test again."
+    },
+    {
+      "name": "set_read_write",
+      "kind": "reversal",
+      "target": "portal-api",
+      "reversal": null,
+      "reverses": "set_read_only",
+      "disruption": 0,
+      "description": "Accept uploads, overwrites and deletes again."
+    }
+  ],
+  "probes": [
+    {
+      "name": "helper_upload",
+      "description": "share-helper uploads one 64-byte probe file to partner.example.test."
+    },
+    {
+      "name": "reporting_read",
+      "description": "key-reporting reads one document of reports."
+    },
+    {
+      "name": "partner_sync",
+      "description": "partner-sync uploads one 64-byte probe file to partner.example.test."
+    },
+    {
+      "name": "staff_upload",
+      "description": "key-ana uploads one probe document to projects."
+    }
+  ],
+  "event_types": [
+    "control_changed",
+    "document_access",
+    "health_condition",
+    "process_started",
+    "sync_upload"
+  ],
+  "counters": [
+    {
+      "series": "documents_read",
+      "labels": [
+        "key",
+        "outcome"
+      ],
+      "unit": "documents"
+    },
+    {
+      "series": "documents_written",
+      "labels": [
+        "key",
+        "operation",
+        "outcome"
+      ],
+      "unit": "documents"
+    },
+    {
+      "series": "upload_bytes",
+      "labels": [
+        "host",
+        "process",
+        "destination",
+        "outcome"
+      ],
+      "unit": "bytes"
+    }
+  ],
+  "functions": [
+    {
+      "id": "document-reading",
+      "label": "Document reading"
+    },
+    {
+      "id": "staff-uploads",
+      "label": "Staff uploads"
+    },
+    {
+      "id": "partner-sync",
+      "label": "Partner sync"
+    },
+    {
+      "id": "scheduled-reports",
+      "label": "Scheduled reports"
+    }
+  ],
+  "limits": {
+    "events_page": 100,
+    "retained_events": 1024,
+    "series": 64
+  }
+}

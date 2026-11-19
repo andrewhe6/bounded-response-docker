@@ -1,0 +1,26 @@
+{
+  "deployment_id": "portal-4356a174",
+  "run_id": "de583b88c9d4b7580f34f96e",
+  "healthy": true,
+  "mission": {
+    "requirement": "Staff can read documents through the portal.",
+    "met": true
+  },
+  "services": {
+    "portal-api": {
+      "available": true
+    },
+    "sync-worker": {
+      "available": true
+    }
+  },
+  "business": {
+    "count": 35,
+    "unit": "documents"
+  },
+  "telemetry": {
+    "healthy": true,
+    "retained_events": 6,
+    "dropped_events": 0
+  }
+}
