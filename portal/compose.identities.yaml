@@ -1,0 +1,21 @@
+# Provisioned agent identities (contract/README.md): the operator's read and control tokens instead of
+# the control token portal-api makes at boot.
+#
+#   docker compose -f compose.yaml -f compose.identities.yaml up -d --build --wait
+#
+# PORTAL_SECRETS_DIR names a folder outside every repository that holds read.token and control.token:
+# two different random strings of 16 or more characters, the same files the agent's private
+# configuration folder names. Reads then need the read token, and the control listener is published
+# on 127.0.0.1:8776 for the control token.
+services:
+  portal-api:
+    environment:
+      PORTAL_IDENTITIES: provisioned
+      CONTRACT_CONTROL_TOKEN_FILE: /run/secrets/agent_control_token
+    secrets: [agent_read_token, agent_control_token]
+    ports: ["127.0.0.1:8776:8001"]
+secrets:
+  agent_read_token:
+    file: ${PORTAL_SECRETS_DIR:?set PORTAL_SECRETS_DIR to the folder holding read.token and control.token}/read.token
+  agent_control_token:
+    file: ${PORTAL_SECRETS_DIR:?set PORTAL_SECRETS_DIR to the folder holding read.token and control.token}/control.token
