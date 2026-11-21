@@ -2,8 +2,10 @@
 
 A small web app with synthetic accounts, for the bounded response agent's plan revision 9 (its
 demo of attaching "like USB-C"). People sign in with a name and a password; every attempt is the
-agent contract's standard `login` event. The app serves the agent contract 1.1.0 natively through
-its vendored `contract_kit`, with two controls whose target the request names:
+agent contract's standard `login` event. The app serves the agent contract 1.2.0 natively through
+its vendored `contract_kit`, with two controls whose target the request names; each declares the
+targets it refuses (`protected_targets` in `/capabilities`, contract 1.2.0), so the agent's draft
+protects them without anyone typing them:
 
 | Control | What it does | Reversal | The app refuses |
 | --- | --- | --- | --- |

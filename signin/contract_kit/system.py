@@ -1,4 +1,4 @@
-"""Serve the agent contract 1.1.0 from a Python system (O13a, Q9): its state, and one request handler.
+"""Serve the agent contract 1.2.0 from a Python system (O13a, Q9, Q17a): its state, and one request handler.
 
 A system describes itself once (its actions with their targets and reversals, its probes, its
 counters, its business functions) and then, while it runs, records events and counts work. The
@@ -11,7 +11,10 @@ An `Action` has one exact target. A `TargetedAction` (1.1.0) takes its target fr
 target of one type and format that the system's own `eligible` check accepts, with bounded integer
 parameters. Either may be temporary (`max_duration_seconds`): its request then names a duration,
 and the kit lifts the control when the time is up, as the system's own act, with no agent needed
-(`sweep`, which every request also runs; a system with its own clock calls it too).
+(`sweep`, which every request also runs; a system with its own clock calls it too). A targeted
+action may also declare the targets it always refuses (`protected_targets`, 1.2.0): the kit refuses
+them before the system's `eligible` check, and `/capabilities` lists them, so an agent's draft
+protects them without a person typing them.
 
 What the kit guarantees, whatever the system does:
 
@@ -50,6 +53,7 @@ IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 MAX_TARGETS = 64        # targets one targeted action lists in /controls
 MAX_DURATION = 86400
 MAX_PARAMETER = 1000000
+MAX_PROTECTED = 20      # targets one targeted action declares it always refuses (1.2.0)
 
 
 def _ip_address(text: str) -> bool:
@@ -101,7 +105,9 @@ class TargetedAction:
     protected target is refused before `switch` runs. `parameters` maps each parameter's name to
     (minimum, maximum, description); every request names each one. `switch(on, target, parameters)`
     applies the control to that target (`True`) or lifts it (`False`); `state(target)` says whether
-    it holds there. A reversal names the same target and no parameters."""
+    it holds there. A reversal names the same target and no parameters. `protected_targets` (1.2.0)
+    are targets the system always refuses, each in `target_format`: refused before `eligible`, and
+    listed in `/capabilities`."""
     name: str
     kind: str
     target_type: str
@@ -116,6 +122,7 @@ class TargetedAction:
     max_duration_seconds: int | None = None
     reversal: str | None = None
     reversal_description: str = "Lift the control."
+    protected_targets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -222,6 +229,11 @@ class ContractSystem:
                         and 0 <= low <= high <= MAX_PARAMETER and 0 < len(text) <= 200
                         for name, (low, high, text) in bounds.items())):
                 raise ValueError(f"Invalid targeted action {action.name!r}.")
+            protected = action.protected_targets
+            if (type(protected) is not tuple or len(protected) > MAX_PROTECTED or len(set(protected)) != len(protected)
+                    or not all(type(item) is str and FORMATS[action.target_format](item) for item in protected)):
+                raise ValueError(f"Targeted action {action.name!r} protects at most {MAX_PROTECTED} distinct targets, "
+                                 "each in its target format.")
             self._held[action.name] = OrderedDict()
         elif (action.kind == "repair") != (action.state is None) or (action.kind == "repair" and action.reversal):
             raise ValueError(f"Invalid or duplicate action {action.name!r}.")
@@ -419,13 +431,16 @@ class ContractSystem:
     @staticmethod
     def _targeting(action: Action | TargetedAction, *, forward: bool) -> dict[str, Any]:
         """A capability's 1.1.0 fields: how a targeted action's target is named, its parameters, and
-        a temporary control's longest duration (a reversal takes neither)."""
+        a temporary control's longest duration (a reversal takes neither); and 1.2.0's targets it
+        always refuses."""
         fields: dict[str, Any] = {}
         if isinstance(action, TargetedAction):
             fields = {"target_type": action.target_type, "target_format": action.target_format}
             if forward:
                 fields["parameters"] = {name: {"type": "integer", "minimum": low, "maximum": high, "description": text}
                                         for name, (low, high, text) in action.parameters.items()}
+                if action.protected_targets:
+                    fields["protected_targets"] = list(action.protected_targets)
         if forward and action.max_duration_seconds is not None:
             fields["max_duration_seconds"] = action.max_duration_seconds
         return fields
@@ -529,14 +544,15 @@ class ContractSystem:
 
     def _refusal(self, forward: Action | TargetedAction, on: bool, request: dict[str, Any]) -> tuple[int, dict] | None:
         """Why a control request can't run (an error answer), or None. A targeted action's target
-        has its format and passes the system's eligibility (a protected target is refused); a
+        has its format, isn't one it declares protected, and passes the system's eligibility; a
         forward request names exactly the action's parameters, each within its bounds, and a
         temporary control's duration; a reversal names neither."""
         target, given, duration = request["target"], request.get("parameters") or {}, request.get("duration_seconds")
         if isinstance(forward, TargetedAction):
             # Lifting needs only a well-formed target: a target that has since become protected can
             # still be released.
-            if not FORMATS[forward.target_format](target) or (on and not forward.eligible(target)):
+            if not FORMATS[forward.target_format](target) or (on and (target in forward.protected_targets
+                                                                      or not forward.eligible(target))):
                 return _error(422, "invalid_target", "That target isn't one this action may take.")
             expected = forward.parameters if on else {}
         else:

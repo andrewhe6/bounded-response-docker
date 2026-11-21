@@ -68,7 +68,7 @@ def operation() -> str:
 def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callable[[float], None],
            duration: int) -> None:
     status, ready = client.get("/ready")
-    check("ready answers contract 1.1.0 for signin", status == 200 and ready.get("contract_version") == "1.1.0"
+    check("ready answers contract 1.2.0 for signin", status == 200 and ready.get("contract_version") == "1.2.0"
           and ready.get("system") == "signin", str(ready)[:200])
     for path, schema in (("/capabilities", "capabilities"), ("/health", "health"), ("/controls", "controls"),
                          ("/metrics", "metrics"), ("/events?after=0&limit=100", "events")):
@@ -84,6 +84,10 @@ def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callab
           actions.get("rate_limit_logins", {}).get("target_format") == "ip_address"
           and actions["rate_limit_logins"].get("max_duration_seconds") == 3600
           and actions.get("disable_account", {}).get("target_format") == "identifier")
+    check("each declares the targets it always refuses (contract 1.2.0)",
+          actions.get("rate_limit_logins", {}).get("protected_targets") == ["127.0.0.1", "::1"]
+          and actions.get("disable_account", {}).get("protected_targets") == ["admin"],
+          str({name: item.get("protected_targets") for name, item in actions.items()})[:200])
     client_address = f"198.51.100.{secrets.randbelow(5) + 2}"
     for _ in range(3):
         sign_in("dana", "wrong-password", client_address)

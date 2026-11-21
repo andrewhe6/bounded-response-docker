@@ -2,8 +2,8 @@
 
 People sign in with a name and a password; every attempt is the agent contract's standard `login`
 event (contract 1.1.0), with the account tried and the client's address. The app serves the agent
-contract natively through its vendored `contract_kit`, with two operations whose target the request
-names:
+contract 1.2.0 natively through its vendored `contract_kit`, with two operations whose target the
+request names, each declaring the targets it always refuses (`protected_targets`, 1.2.0):
 
 - `rate_limit_logins` limits one client's sign-in attempts per minute, for a while: a temporary
   control the app lifts by itself when its time is up, with or without an agent running. The app's
@@ -98,14 +98,14 @@ class SignInApp:
             target_description="one client address, named in the request",
             description="Limit how often one client may try to sign in, for a while.", disruption=1,
             switch=self._limit, state=lambda client: client in self.limits,
-            eligible=lambda client: client not in HEALTH_CHECKERS,
+            eligible=lambda client: client not in HEALTH_CHECKERS, protected_targets=HEALTH_CHECKERS,
             parameters={"per_minute": (1, 30, "Sign-in attempts allowed per minute")}, max_duration_seconds=3600,
             reversal="lift_login_limit", reversal_description="Lift one client's sign-in limit."))
         self.contract.add_action(TargetedAction(
             name="disable_account", kind="disable_account", target_type="account", target_format="identifier",
             target_description="one demo account, named in the request", description="Disable one demo account.",
             disruption=3, switch=self._disable, state=lambda account: account in self.disabled,
-            eligible=lambda account: account in ACCOUNTS and account != ADMIN,
+            eligible=lambda account: account in ACCOUNTS and account != ADMIN, protected_targets=(ADMIN,),
             reversal="enable_account", reversal_description="Enable the account again."))
         self.contract.new_run()
 
