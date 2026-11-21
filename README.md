@@ -10,6 +10,7 @@ repository and uses each app only through its contract and configuration.
 | Folder | App | Status | Release tags |
 | --- | --- | --- | --- |
 | [warehouse/](warehouse/README.md) | A warehouse order workflow that runs by itself: seven services, ambient business traffic, attacks to trigger and an operator console. The lab the agent works against | Ready to use | `warehouse-v*` |
+| [signin/](signin/README.md) | A demo sign-in app with synthetic accounts: standard sign-in events, a temporary rate limit it lifts itself and an account disable, served natively over the agent contract 1.1.0 | Ready to use | `signin-v*` |
 | [orders/](orders/README.md) | An order platform with a database, workers and a partner integration (stretch) | Skeleton only: PostgreSQL and a stub API | `orders-v*` |
 
 ## Quick start
