@@ -13,6 +13,9 @@ services:
       # Decision D21's opt-in: the bounded response agent may read this project's Docker runtime
       # (fixed ps, inspect and stats reads on this computer's engine). Never a control.
       bounded-response.agent: "read"
+      # How the agent attaches (its plan's Q18d): the agent contract, on this loopback port. A label
+      # never lets the agent act; a person's review does.
+      bounded-response.attach: "contract:8780"
     environment:
       # Ambient sign-ins: on unless SIGNIN_TRAFFIC=off, one every SIGNIN_TRAFFIC_INTERVAL seconds (1-60).
       SIGNIN_TRAFFIC: ${SIGNIN_TRAFFIC:-on}

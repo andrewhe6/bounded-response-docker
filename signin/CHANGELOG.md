@@ -8,3 +8,5 @@
   request names, the health checker and the `admin` account refused and declared as each action's
   `protected_targets`, so the agent's draft protects them.
 - `verify.py` in three modes: `--in-process`, `--local` and in Docker.
+- The Compose label `bounded-response.attach: "contract:8780"`: `bounded-agent attach` with no
+  argument finds the app by it and attaches it watching only.

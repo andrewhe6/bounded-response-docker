@@ -12,6 +12,9 @@ services:
     labels:
       # Decision D21's opt-in: the bounded response agent may read this project's Docker runtime.
       bounded-response.agent: "read"
+      # How the agent attaches (its plan's Q18d): its output, read as Linux authentication lines by the
+      # adapter bounded-agent attach adds. Observed only.
+      bounded-response.attach: "logs:auth"
     environment:
       # Ambient sign-ins in the log: on unless BASTION_TRAFFIC=off, one every BASTION_TRAFFIC_INTERVAL seconds.
       BASTION_TRAFFIC: ${BASTION_TRAFFIC:-on}
