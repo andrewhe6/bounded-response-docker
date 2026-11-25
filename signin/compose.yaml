@@ -1,0 +1,38 @@
+name: signin-demo
+services:
+  signin:
+    build: .
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    labels:
+      # Decision D21's opt-in: the bounded response agent may read this project's Docker runtime
+      # (fixed ps, inspect and stats reads on this computer's engine). Never a control.
+      bounded-response.agent: "read"
+      # How the agent attaches (its plan's Q18d): the agent contract, on this loopback port. A label
+      # never lets the agent act; a person's review does.
+      bounded-response.attach: "contract:8780"
+    environment:
+      # Ambient sign-ins: on unless SIGNIN_TRAFFIC=off, one every SIGNIN_TRAFFIC_INTERVAL seconds (1-60).
+      SIGNIN_TRAFFIC: ${SIGNIN_TRAFFIC:-on}
+      SIGNIN_TRAFFIC_INTERVAL: ${SIGNIN_TRAFFIC_INTERVAL:-5}
+      # The contract's host port, which its Host check expects.
+      SIGNIN_CONTRACT_PUBLIC_PORT: "8780"
+    volumes: [state:/state]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 5s
+    # The agent contract (reads and controls on one listener) and the web app, on loopback only.
+    # The agent's identities arrive as the Compose secrets agent_read_token and agent_control_token
+    # (bounded-agent attach writes compose.identities.yaml); without them, reads stay open on
+    # loopback and no control can run.
+    ports: ["127.0.0.1:8780:8000", "127.0.0.1:8782:8001"]
+volumes:
+  state:
