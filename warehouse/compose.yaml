@@ -31,7 +31,10 @@ services:
       EXTERNAL_URL: http://external:8000
       INVENTORY_URL: http://inventory:8000
       REPORTING_URL: http://reporting:8000
-    volumes: [runtime:/state]
+      # 3.2.0: the agent-contract adapter's scoped identity, in a volume only orders and the adapter
+      # mount. It reaches POST /control and the helper, reconcile and orders steps only.
+      ADAPTER_TOKEN_PATH: /adapter-identity/adapter-token
+    volumes: [runtime:/state, adapter-identity:/adapter-identity]
     networks: [operations, delivery, host_access]
     # Read API, control API and (3.0.0) the operator console, each on loopback only. The console's
     # host port is 8767 unless LAB_CONSOLE_PORT names another, for a computer where 8767 is taken.
@@ -84,6 +87,37 @@ services:
       INVENTORY_URL: http://inventory:8000
     volumes: [runtime:/state:ro]
     networks: [operations]
+  # 3.2.0: the agent-contract adapter, only with `--profile agent-contract`. It serves the bounded
+  # response agent's contract 1.0.0 over this lab's API on 127.0.0.1:8769 (or WAREHOUSE_ADAPTER_PORT),
+  # with the scoped identity above; the lab's own credential (the runtime volume) never reaches it.
+  adapter:
+    profiles: [agent-contract]
+    build: ./adapter
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    environment:
+      LAB_READ_URL: http://orders:8000
+      LAB_CONTROL_URL: http://orders:8001
+      ADAPTER_PUBLIC_PORT: ${WAREHOUSE_ADAPTER_PORT:-8769}
+      # contract-control's way to the adapter's control listener, and the agent identity it holds.
+      CONTRACT_CONTROL_URL: http://127.0.0.1:8001
+      CONTRACT_CONTROL_TOKEN_FILE: /state/control-token
+    volumes: [adapter-identity:/identity:ro, adapter-state:/state]
+    networks: [host_access]
+    depends_on:
+      orders: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 5s
+    ports: ["127.0.0.1:${WAREHOUSE_ADAPTER_PORT:-8769}:8000"]
 networks:
   host_access: {}
   operations:
@@ -92,3 +126,5 @@ networks:
     internal: true
 volumes:
   runtime:
+  adapter-identity:
+  adapter-state:

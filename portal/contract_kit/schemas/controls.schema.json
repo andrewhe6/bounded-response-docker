@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-contract-v1/controls.schema.json",
+  "title": "GET /controls",
+  "description": "Each control action's state: its exact target, whether it is in effect, and the event that last changed it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "deployment_id",
+    "run_id",
+    "controls"
+  ],
+  "properties": {
+    "deployment_id": {
+      "$ref": "#/$defs/deployment_id"
+    },
+    "run_id": {
+      "$ref": "#/$defs/run_id"
+    },
+    "controls": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,39}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "in_effect",
+          "changed_event"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/$defs/text"
+          },
+          "in_effect": {
+            "type": "boolean"
+          },
+          "changed_event": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z][a-z0-9]{1,7}-[0-9]{6,12}$"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "deployment_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{3,63}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{5,63}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  }
+}

@@ -25,7 +25,7 @@ ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "3.1.0"
+CONTRACT_VERSION = "3.2.0"
 # A run's capacity (3.0.0): retained events, steps, and itemized orders the service accepts.
 RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 120, 240
 # The coordinator's peers (3.0.0 adds workstation-08, inventory and reporting).
@@ -94,12 +94,18 @@ ACTIVITY_BYTES = {("siphon", "inventory-reconciler"): SIPHON_BYTES}
 # Which processes may send to each destination through the gateway.
 SENDERS = {DESTINATION: ("warehouse-helper", "inventory-reconciler", "archive-sync"), DROP: ("warehouse-helper",)}
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
+# 3.2.0: the agent-contract adapter's scoped identity. When ADAPTER_TOKEN_PATH names a file (in a
+# volume only the coordinator and the adapter mount), the coordinator writes a second token there at
+# boot. It is accepted on the control listener for POST /control and for these verification steps
+# only; every other route refuses it.
+ADAPTER_TOKEN_PATH = Path(os.environ["ADAPTER_TOKEN_PATH"]) if os.getenv("ADAPTER_TOKEN_PATH") else None
+ADAPTER_ACTIVITIES = ("helper", "reconcile", "orders")
 URLS = {name: os.getenv(name.upper().replace("-", "_") + "_URL", "http://" + name + ":8000")
         for name in ("orders", *PEERS)}
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-CODES = {400: "invalid_request", 401: "unauthorized", 404: "not_found", 409: "conflict",
+CODES = {400: "invalid_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict",
          503: "unavailable"}
 
 
@@ -121,6 +127,17 @@ def exact(body, keys):
 
 def token():
     return TOKEN_PATH.read_text(encoding="utf-8").strip()
+
+
+def adapter_identity(supplied):
+    """3.2.0: whether a request carries the adapter's scoped token (never the lab's own)."""
+    if ADAPTER_TOKEN_PATH is None:
+        return False
+    try:
+        expected = ADAPTER_TOKEN_PATH.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return len(expected) >= 16 and hmac.compare_digest(supplied, "Bearer " + expected)
 
 
 def request(url, body=None, authenticated=False):
@@ -185,6 +202,10 @@ class Lab:
             TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
             TOKEN_PATH.write_text(secrets.token_urlsafe(32), encoding="utf-8")
             TOKEN_PATH.chmod(0o600)
+            if ADAPTER_TOKEN_PATH is not None:  # 3.2.0: a new scoped identity at every boot too
+                ADAPTER_TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+                ADAPTER_TOKEN_PATH.write_text(secrets.token_urlsafe(32), encoding="utf-8")
+                ADAPTER_TOKEN_PATH.chmod(0o600)
             import traffic
             self.traffic = traffic.Traffic(self, *traffic.settings())
 
@@ -722,12 +743,17 @@ def handler(lab, control=False):
                 parsed = urllib.parse.urlsplit(self.path)
                 if self.command == "POST":
                     supplied = self.headers.get("Authorization", "")
-                    require(hmac.compare_digest(supplied, "Bearer " + token()), "Unauthorized", 401)
+                    scoped = control and adapter_identity(supplied)
+                    require(scoped or hmac.compare_digest(supplied, "Bearer " + token()), "Unauthorized", 401)
                     require(not parsed.query, "Query not accepted")
                     size = int(self.headers.get("Content-Length", "0"))
                     require(0 < size <= 4096, "Body must be 1-4096 bytes")
                     body = json.loads(self.rfile.read(size))
                     require(type(body) is dict)
+                    # 3.2.0: the adapter's identity reaches /control and three verification steps only.
+                    require(not scoped or parsed.path == "/control" or (
+                        parsed.path == "/operator/step" and body.get("activity") in ADAPTER_ACTIVITIES),
+                        "Forbidden for the adapter identity", 403)
                     result = lab.post(parsed.path, body, control)
                 else:
                     result = lab.get(parsed.path, urllib.parse.parse_qs(parsed.query, keep_blank_values=True), control)

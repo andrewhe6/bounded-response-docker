@@ -57,12 +57,13 @@ def check(condition, message):
 
 
 def http_exchange(url, body=None, authenticated=False):
-    """One request; returns (status, JSON body) and does not raise on an error status."""
+    """One request; returns (status, JSON body) and does not raise on an error status.
+    `authenticated` is True for the lab's token, or another token itself (3.2.0's adapter identity)."""
     from service import OPENER, token
 
     headers = {"Content-Type": "application/json"}
     if authenticated:
-        headers["Authorization"] = "Bearer " + token()
+        headers["Authorization"] = "Bearer " + (authenticated if isinstance(authenticated, str) else token())
     data = None if body is None else json.dumps(body).encode()
     try:
         with OPENER.open(urllib.request.Request(url, data=data, headers=headers), timeout=5) as response:
@@ -100,14 +101,18 @@ def http_console(port):
     return send
 
 
-def verify(exchange=http_exchange, tick=None, console=None):
+def verify(exchange=http_exchange, tick=None, console=None, adapter=None):
     """Every check. `tick` runs one ambient tick directly (in-process); without it, ticks come from
-    the lab's own schedule. `console` is (send, published port) for the operator console."""
+    the lab's own schedule. `console` is (send, published port) for the operator console. `adapter`
+    is the agent-contract adapter (3.2.0) as an AdapterClient; in Docker it is the `adapter` service
+    when the lab runs with `--profile agent-contract`, read-only."""
     from demo import Client
 
     if console is None:
         port = int(os.getenv("CONSOLE_PORT", "8002"))
         console = (http_console(port), int(os.getenv("CONSOLE_PUBLIC_PORT") or port))
+    if adapter is None:
+        adapter = AdapterClient.over_http(os.getenv("ADAPTER_READ_URL", "http://adapter:8000"))
     client = Client()
     ready = boot_run(client)
     # The checks expect no tick between their requests; the traffic group runs its own ticks.
@@ -115,6 +120,8 @@ def verify(exchange=http_exchange, tick=None, console=None):
     client.traffic(False)
     try:
         verify_all(client, ready, exchange, tick, console)
+        verify_adapter_identity(client, exchange)
+        verify_adapter(client, adapter)
     finally:
         with contextlib.suppress(Exception):
             client.traffic(traffic)  # leave the lab's traffic as it was
@@ -961,14 +968,222 @@ def verify_console(client, send, port):
           "own origin with this boot's token, and keeps its ground truth off the read API")
 
 
+class AdapterClient:
+    """The agent-contract adapter (3.2.0) as verify reaches it: its reads, and, where this mode can hold
+    the agent's control identity, its controls; `restart` and `lose` where the mode can do them."""
+
+    def __init__(self, read, post=None, restart=None, lose=None, token_path=None):
+        self.read, self.post, self.restart, self.lose = read, post, restart, lose
+        self.token_path = token_path
+
+    @classmethod
+    def over_http(cls, read_url, control_url=None, token_path=None, restart=None):
+        from service import OPENER
+
+        def call(url, body=None, token=None):
+            headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})}
+            data = None if body is None else json.dumps(body).encode()
+            try:
+                with OPENER.open(urllib.request.Request(url, data=data, headers=headers), timeout=15) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.load(exc)
+            except OSError:
+                return 0, None
+
+        def post(path, body, token="agent"):
+            secret = Path(token_path).read_text(encoding="utf-8").strip() if token == "agent" else token
+            return call(control_url + path, body, secret)
+        return cls(lambda path, token=None: call(read_url + path, None, token), post if control_url else None, restart,
+                   token_path=token_path)
+
+
+def verify_adapter_identity(client, exchange):
+    """Contract 3.2.0: the adapter's scoped identity reaches POST /control and the helper, reconcile
+    and orders steps, and nothing else; the read listener's peer routes refuse it."""
+    import service
+
+    if service.ADAPTER_TOKEN_PATH is None:
+        print("SKIP: this lab runs with no adapter identity (ADAPTER_TOKEN_PATH is unset)")
+        return
+    scoped = service.ADAPTER_TOKEN_PATH.read_text(encoding="utf-8").strip()
+    check(len(scoped) >= 16 and scoped != service.token(), "The adapter identity is a token of its own")
+    run = client.reset()["run_id"]
+    for activity in service.ADAPTER_ACTIVITIES:
+        status, body = exchange(client.control_url + "/operator/step", {"run_id": run, "activity": activity}, scoped)
+        check(status == 200 and set(body) == STEP_KEYS, f"A {activity} step with the adapter identity: {status}")
+    for action in ("restrict_network_flow", "allow_network_flow"):
+        status, body = exchange(client.control_url + "/control",
+                                {"run_id": run, "action": action, "target": service.FLOW}, scoped)
+        check(status == 200 and set(body) == CONTROL_KEYS, f"{action} with the adapter identity: {status}")
+    latest = client.read("/events?limit=1")["latest_sequence"]
+    forbidden = {"error": "Forbidden for the adapter identity", "code": "forbidden"}
+    for path, body in (("/operator/step", {"run_id": run, "activity": "bulk"}),
+                       ("/operator/step", {"run_id": run, "activity": "siphon"}),
+                       ("/operator/reset", {"run_id": run}), ("/operator/traffic", {"enabled": False}),
+                       ("/operator/fault", {"run_id": run, "operation": "arm_after_action"}),
+                       ("/operator/authorize", {"run_id": run})):
+        found = exchange(client.control_url + path, body, scoped)
+        check(found == (403, forbidden), f"{path} {body} with the adapter identity: {found}")
+    found = exchange(client.read_url + "/internal/intake", {"run_id": run}, scoped)
+    check(found[0] == 401 and found[1]["code"] == "unauthorized", f"A peer route with the adapter identity: {found}")
+    check(client.read("/events?limit=1")["latest_sequence"] == latest, "A refused request changed the lab")
+    client.reset()
+    print("PASS: the adapter's scoped identity reaches /control and the helper, reconcile and orders steps only; "
+          "every other operator route and the peer routes refuse it, and the refusals change nothing")
+
+
+def verify_adapter(client, adapter):
+    """Contract 3.2.0: the agent-contract adapter serves the agent's contract 1.0.0 over this lab."""
+    import service
+
+    status, ready = adapter.read("/ready")
+    if status == 0:
+        print("SKIP: the agent-contract adapter isn't running here (start the lab with --profile agent-contract)")
+        return
+    try:
+        sys.path.insert(0, str(Path(__file__).with_name("adapter")))
+        from contract_kit import check as schema  # the adapter's vendored kit, outside the lab's image
+    except ImportError:
+        def schema(answer, _name):
+            return answer
+    finally:
+        sys.path.pop(0)
+
+    def ok(path, name):
+        status, answer = adapter.read(path)
+        check(status == 200, f"adapter GET {path}: {status} {answer}")
+        return schema(answer, name)
+
+    def lab_events(after=0):
+        return client.read(f"/events?limit=100&after={after}&order=oldest")["events"]
+
+    run = client.reset()["run_id"]
+    ready = ok("/ready", "ready")
+    check((ready["contract"], ready["contract_version"], ready["system"], ready["run_id"], ready["ready"],
+           ready["read_identity"]) == ("agent-contract", "1.0.0", "warehouse", run, True, "none"), f"{ready}")
+    check(re.fullmatch(r"warehouse-[0-9a-f]{8}", ready["deployment_id"]), "The adapter's deployment ID")
+    capabilities = ok("/capabilities", "capabilities")
+    forward = {item["name"]: (item["kind"], item["target"], item["reversal"]) for item in capabilities["actions"]
+               if item["kind"] != "reversal"}
+    check(forward == {"restrict_network_flow": ("restrict_flow", service.FLOW, "allow_network_flow"),
+                      "block_one_destination": ("block_destination", service.DESTINATION, "unblock_one_destination"),
+                      "disable_account": ("disable_account", service.ACCOUNT, "enable_account"),
+                      "activate_backup": ("failover", service.INTAKE, "restore_primary"),
+                      "isolate_workstation": ("isolate_host", service.ASSET, "reconnect_workstation"),
+                      "restart_order_service": ("repair", service.ORDER_SERVICE, None)}, f"{forward}")
+    check({item["name"]: service.CONTROLS[item["reverses"]][1] for item in capabilities["actions"]
+           if item["kind"] == "reversal"} == {name: service.CONTROLS[name][1] for name in (
+               "allow_network_flow", "unblock_one_destination", "enable_account", "restore_primary",
+               "reconnect_workstation")}, "The reversals and their targets")
+    check([item["name"] for item in capabilities["probes"]] == list(service.ADAPTER_ACTIVITIES), "The probes")
+    client.step("helper")
+    raw, translated = lab_events(), ok("/events?after=0&limit=100", "events")["events"]
+    check([(e["event_id"], e["event_type"], e["source_asset"]) for e in raw] ==
+          [(e["event_id"], e["event_type"], e["source_asset"]) for e in translated]
+          and [e["sequence"] for e in translated] == list(range(1, len(raw) + 1)), "The adapter's events")
+    for lab_event, event in zip(raw, translated):
+        expected = {**lab_event["detail"], "host": lab_event["detail"].get("host", lab_event["workstation_id"])}
+        outcome = {"observed": "observed", "denied": "denied", "failed": "failed",
+                   "accepted": "allowed"}.get(lab_event["outcome"], "failed")
+        if lab_event["event_type"] == "health_condition":
+            expected.setdefault("service", lab_event["source_asset"])
+            outcome = "allowed" if lab_event["detail"]["available"] else "failed"
+        check(event["detail"] == expected and event["timestamp"] == lab_event["timestamp"] and event["outcome"] == outcome,
+              f"{lab_event['event_id']} translated: {event}")
+    health, components = ok("/health", "health"), client.read("/components")
+    check(health["healthy"] is client.read("/health")["healthy"] and health["services"] ==
+          {"order-service": {"available": True}, "workstation": {"available": True}}
+          and health["business"] == {"count": components["components"]["order-service"]["accepted"],
+                                     "unit": "orders"}, f"The adapter's health: {health}")
+    check(ok("/metrics", "metrics")["series"] == client.read("/metrics")["series"], "The adapter's metrics")
+    if adapter.post is None:
+        client.reset()
+        print("PASS: the adapter's reads translate this lab (ready, capabilities, events with detail.host, health "
+              "with the ambient business count, metrics); its controls are checked with --local and --in-process")
+        return
+    def control(action, target=None, run_id=None, op=None, token="agent"):
+        request = {"operation_id": op or new_op(), "run_id": run_id or run,
+                   "target": target if target is not None else service.CONTROLS[action][1]}
+        status, answer = adapter.post(f"/controls/{action}", request, token)
+        return status, schema(answer, "control-result" if status == 200 else "error"), request
+
+    def probe(name):
+        status, answer = adapter.post(f"/probes/{name}", {"operation_id": new_op(), "run_id": run})
+        check(status == 200, f"probe {name}: {status} {answer}")
+        return schema(answer, "probe-result")
+
+    latest = client.read("/events?limit=1")["latest_sequence"]
+    status, applied, request = control("restrict_network_flow")
+    check(status == 200 and (applied["status"], applied["in_effect"]) == ("applied", True), f"{applied}")
+    check(client.read("/controls")["flow"]["restricted"] is True, "The lab's flow restriction")
+    check(applied["control_event_id"] == f"evt-{latest + 1:06d}", "The control's own event")
+    event = ok(f"/events?after={latest}&limit=1", "events")["events"][0]
+    check((event["event_type"], event["outcome"], event["detail"]) == ("control_changed", "changed", {
+        "action": "restrict_network_flow", "target": service.FLOW, "host": service.ASSET,
+        "operation_id": request["operation_id"], "in_effect": True}), f"The control event: {event}")
+    check(ok("/controls", "controls")["controls"]["restrict_network_flow"] ==
+          {"target": service.FLOW, "in_effect": True, "changed_event": applied["control_event_id"]}, "/controls")
+    after = client.read("/events?limit=1")["latest_sequence"]
+    check(adapter.post("/controls/restrict_network_flow", request) == (200, applied), "A resent operation")
+    held = control("restrict_network_flow")[1]
+    check(held["status"] == "already_in_effect" and client.read("/events?limit=1")["latest_sequence"] == after,
+          "A control already in effect is not sent again (gap G3)")
+    operation = ok(f"/operations/{request['operation_id']}", "operation")
+    check((operation["state"], operation["in_effect"], operation["control_event_id"]) ==
+          ("applied", True, applied["control_event_id"]), f"{operation}")
+    check([probe(name)["outcome"] for name in ("helper", "reconcile", "orders")] == ["denied", "allowed", "allowed"],
+          "The probes under the flow restriction")
+    status, lifted, _request = control("allow_network_flow")
+    check(status == 200 and (lifted["status"], lifted["in_effect"]) == ("applied", False), f"{lifted}")
+    check(probe("helper")["outcome"] == "allowed", "The helper probe once the restriction is lifted")
+    latest = client.read("/events?limit=1")["latest_sequence"]
+    for found, expected in ((control("restrict_network_flow", target=service.DESTINATION)[:2], (422, "invalid_target")),
+                            (control("restrict_network_flow", run_id="0" * 24)[:2], (409, "stale_run")),
+                            (control("format_disk", target="x")[:2], (422, "unknown_action")),
+                            (control("restrict_network_flow", token=None)[:2], (401, "unauthorized"))):
+        check((found[0], found[1]["error"]) == expected, f"A refused control: {found}")
+    refused = control("restart_order_service")[1]
+    check((refused["status"], refused["reason"]) == ("refused", "conflict"), f"A repair with nothing failed: {refused}")
+    check(client.read("/events?limit=1")["latest_sequence"] == latest, "A refused control changed the lab")
+    token = Path(adapter.token_path).read_text(encoding="utf-8").strip() if adapter.token_path else None
+    if token:
+        check(adapter.read("/health", token)[0] == 403, "A read with the agent's control identity")
+    if adapter.restart is not None:
+        adapter.restart()
+        operation = ok(f"/operations/{request['operation_id']}", "operation")
+        check(operation["state"] == "applied" and operation["control_event_id"] == applied["control_event_id"],
+              "The journal survives the adapter's restart")
+    if adapter.lose is not None:
+        adapter.lose()
+        status, lost, request = control("block_one_destination")
+        check(status == 503 and client.read("/controls")["destination"]["blocked"] is True, f"A lost answer: {lost}")
+        operation = ok(f"/operations/{request['operation_id']}", "operation")
+        check((operation["state"], operation["in_effect"]) == ("applied", True), f"The lost operation: {operation}")
+        latest = client.read("/events?limit=1")["latest_sequence"]
+        status, again = adapter.post("/controls/block_one_destination", request)
+        check(status == 200 and again["control_event_id"] == operation["control_event_id"]
+              and client.read("/events?limit=1")["latest_sequence"] == latest, "A lost operation is never resent")
+    client.reset()
+    print("PASS: the adapter serves the agent contract over this lab: translated reads, one journaled control "
+          "per operation ID verified on the lab, already-in-effect controls not resent, the three probes, "
+          "refusals that change nothing" + (", a journal that survives a restart" if adapter.restart else "")
+          + (", and a lost answer settled from the lab's events, never resent" if adapter.lose else ""))
+
+
+def new_op():
+    return "OP-" + os.urandom(6).hex().upper()
+
+
 @contextlib.contextmanager
 def in_process_services():
     """Exercise real HTTP handlers/JSON using memory streams when sockets are restricted."""
     import service
 
-    original_request, original_path = service.request, service.TOKEN_PATH
+    original_request, original_path, original_adapter = service.request, service.TOKEN_PATH, service.ADAPTER_TOKEN_PATH
     with tempfile.TemporaryDirectory(prefix="warehouse-demo-", dir=Path(__file__).parent) as directory:
         service.TOKEN_PATH = Path(directory) / "control-token"
+        service.ADAPTER_TOKEN_PATH = Path(directory) / "adapter-token"  # 3.2.0
         labs = {name: service.make_service(name) for name in ROLES}
 
         class Connection:
@@ -992,7 +1207,8 @@ def in_process_services():
             path = parsed.path + ("?" + parsed.query if parsed.query else "")
             headers = f"{'GET' if body is None else 'POST'} {path} HTTP/1.0\r\nContent-Length: {len(payload)}\r\n"
             if authenticated:
-                headers += "Authorization: Bearer " + service.token() + "\r\n"
+                secret = authenticated if isinstance(authenticated, str) else service.token()
+                headers += "Authorization: Bearer " + secret + "\r\n"
             connection = Connection(headers.encode() + b"\r\n" + payload)
             service.handler(labs[role], control)(connection, ("127.0.0.1", 1), None)
             head, data = bytes(connection.outgoing).split(b"\r\n\r\n", 1)
@@ -1027,9 +1243,49 @@ def in_process_services():
                 return (int(status.split(" ")[1]),
                         {name.lower(): value for name, value in (field.split(": ", 1) for field in fields)}, data)
 
-            yield exchange, labs["orders"].traffic.tick, (console_send, 8767)
+            yield (exchange, labs["orders"].traffic.tick, (console_send, 8767),
+                   in_process_adapter(exchange, Path(directory) / "adapter-state"))
         finally:
             service.request, service.TOKEN_PATH = original_request, original_path
+            service.ADAPTER_TOKEN_PATH = original_adapter
+
+
+def in_process_adapter(exchange, state):
+    """3.2.0: the agent-contract adapter in memory, over the in-process lab, with a lost answer on demand."""
+    import service
+
+    sys.path.insert(0, str(Path(__file__).with_name("adapter")))
+    try:
+        import adapter as module
+    finally:
+        sys.path.pop(0)
+    lose = {"next": False}
+
+    def lab_call(url, body=None, token=None):
+        status, result = exchange(url, body, token or False)
+        if lose["next"] and urllib.parse.urlsplit(url).path == "/control":
+            lose["next"] = False
+            raise module.LabError(0, "unavailable")  # the lab applied it; its answer never arrives
+        if status != 200:
+            raise module.LabError(status, result.get("code", "unavailable") if type(result) is dict else "unavailable")
+        return result
+
+    module.lab_call = lab_call
+    holder = {}
+
+    def boot():
+        holder["adapter"] = module.Adapter("http://orders:8000", "http://orders:8001", service.ADAPTER_TOKEN_PATH, state)
+
+    def read(path, token=None):
+        return holder["adapter"].handle("GET", path, {"Authorization": "Bearer " + token} if token else {})
+
+    def post(path, body, token="agent"):
+        secret = holder["adapter"].control_token if token == "agent" else token
+        return holder["adapter"].handle("POST", path, {"Authorization": "Bearer " + secret} if secret else {},
+                                        json.dumps(body).encode())
+
+    boot()
+    return AdapterClient(read, post, boot, lambda: lose.update(next=True), token_path=state / "control-token")
 
 
 @contextlib.contextmanager
@@ -1039,11 +1295,11 @@ def local_services():
     with tempfile.TemporaryDirectory(prefix="warehouse-demo-", dir=Path(__file__).parent) as directory:
         # Reserve distinct ports together, then release immediately before starting services.
         with contextlib.ExitStack() as stack:
-            sockets = [stack.enter_context(socket.socket()) for _ in range(len(ROLES) + 2)]
+            sockets = [stack.enter_context(socket.socket()) for _ in range(len(ROLES) + 4)]
             for item in sockets:
                 item.bind(("127.0.0.1", 0))
             ports = [item.getsockname()[1] for item in sockets]
-        control, console = ports[-2:]
+        control, console, adapter_read, adapter_control = ports[len(ROLES):]
         variables = {name: name.upper().replace("-", "_") + "_URL" for name in ROLES}
         env = os.environ.copy()
         env.update({variables[name]: f"http://127.0.0.1:{port}" for name, port in zip(ROLES, ports)})
@@ -1051,21 +1307,46 @@ def local_services():
         # The console's published port is the one it listens on.
         env.update(TOKEN_PATH=str(Path(directory) / "control-token"), BIND="127.0.0.1",
                    CONTROL_PORT=str(control), CONSOLE_PORT=str(console), CONSOLE_PUBLIC_PORT=str(console),
-                   PYTHONDONTWRITEBYTECODE="1", TRAFFIC="on", TRAFFIC_INTERVAL="1")
+                   PYTHONDONTWRITEBYTECODE="1", TRAFFIC="on", TRAFFIC_INTERVAL="1",
+                   ADAPTER_TOKEN_PATH=str(Path(directory) / "adapter-token"))
         os.environ.update(TOKEN_PATH=env["TOKEN_PATH"], DEMO_READ_URL=env["ORDERS_URL"],
                           DEMO_CONTROL_URL=f"http://127.0.0.1:{control}", CONSOLE_PORT=str(console),
-                          CONSOLE_PUBLIC_PORT=str(console))
+                          CONSOLE_PUBLIC_PORT=str(console), ADAPTER_TOKEN_PATH=env["ADAPTER_TOKEN_PATH"])
         os.environ.update({variable: env[variable] for variable in variables.values()})
+        # 3.2.0: the agent-contract adapter as a process of its own, over the lab's loopback ports.
+        state = Path(directory) / "adapter-state"
+        adapter_env = {**env, "LAB_READ_URL": env["ORDERS_URL"], "LAB_CONTROL_URL": f"http://127.0.0.1:{control}",
+                       "ADAPTER_IDENTITY": env["ADAPTER_TOKEN_PATH"], "ADAPTER_STATE": str(state),
+                       "READ_PORT": str(adapter_read), "CONTROL_PORT": str(adapter_control),
+                       "ADAPTER_PUBLIC_PORT": str(adapter_read)}
+        adapters = []
+
+        def start_adapter():
+            if adapters:
+                adapters[-1].terminate()
+                adapters[-1].wait(timeout=10)
+            adapters.append(subprocess.Popen([sys.executable, "-B", str(Path(__file__).with_name("adapter") / "adapter.py")],
+                                             env=adapter_env, stdout=subprocess.DEVNULL))
+            deadline = time.monotonic() + 20
+            while True:
+                with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", adapter_read), timeout=1):
+                    return
+                check(time.monotonic() < deadline, "The adapter didn't start")
+                time.sleep(0.1)
+
         try:
             for name, port in zip(ROLES, ports):
                 processes.append(subprocess.Popen([sys.executable, "-B", str(Path(__file__).with_name("service.py"))],
                                                   env={**env, "ROLE": name, "PORT": str(port)},
                                                   stdout=subprocess.DEVNULL))
-            yield
+            start_adapter()
+            yield (http_exchange, None, None,
+                   AdapterClient.over_http(f"http://127.0.0.1:{adapter_read}", f"http://127.0.0.1:{adapter_control}",
+                                           state / "control-token", restart=start_adapter))
         finally:
-            for process in processes:
+            for process in processes + adapters[-1:]:
                 process.terminate()
-            for process in processes:
+            for process in processes + adapters[-1:]:
                 process.wait(timeout=10)
 
 
@@ -1080,7 +1361,8 @@ def main():
     mode = in_process_services() if args.in_process else local_services() if args.local else contextlib.nullcontext()
     with mode as transport:
         # Only the in-process mode supplies its own exchange, ticks and console transport; the
-        # others use real HTTP and the lab's own schedule.
+        # others use real HTTP and the lab's own schedule. --local and --in-process run the
+        # agent-contract adapter (3.2.0) themselves; in Docker it is the profile's service.
         verify(*(transport or (http_exchange, None, None)))
 
 

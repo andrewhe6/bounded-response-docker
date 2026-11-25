@@ -1,0 +1,26 @@
+{
+  "deployment_id": "portal-4356a174",
+  "run_id": "de583b88c9d4b7580f34f96e",
+  "controls": {
+    "restrict_helper_flow": {
+      "target": "sync-worker/share-helper>partner.example.test",
+      "in_effect": true,
+      "changed_event": "prt-000005"
+    },
+    "revoke_reporting_key": {
+      "target": "key-reporting",
+      "in_effect": false,
+      "changed_event": null
+    },
+    "block_partner_destination": {
+      "target": "partner.example.test",
+      "in_effect": false,
+      "changed_event": null
+    },
+    "set_read_only": {
+      "target": "portal-api",
+      "in_effect": false,
+      "changed_event": null
+    }
+  }
+}

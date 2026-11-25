@@ -15,11 +15,14 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APPS = ("warehouse", "orders", "signin", "authlog")
+APPS = ("warehouse", "orders", "portal", "signin", "authlog")
 # 8000 is the agent's dashboard. The warehouse lab owns 8765 (read API), 8766
-# (control API) and 8767 (its operator console); no other app may publish them.
+# (control API), 8767 (its operator console) and 8769 (its agent-contract
+# adapter, 3.2.0); the document portal owns 8775 (the agent contract's reads),
+# 8776 (its controls, with provisioned identities) and 8777 (its operator
+# console). No other app may publish an owned port.
 AGENT_PORTS = {8000}
-WAREHOUSE_PORTS = {8765, 8766, 8767}
+OWNED = {"warehouse": {8765, 8766, 8767, 8769}, "portal": {8775, 8776, 8777}}
 
 SERVICE = re.compile(r"^  ([A-Za-z0-9_.-]+):\s*(#.*)?$")
 INLINE = re.compile(r"^    ports:\s*\[(.*)\]\s*(#.*)?$")
@@ -72,11 +75,16 @@ def published(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
 
 class HostPorts(unittest.TestCase):
     def ports(self) -> dict[str, list[tuple[str, str, int]]]:
+        """Every app's published ports, from its compose.yaml and every Compose override beside it."""
         result = {}
         for app in APPS:
-            ports, unreadable = published((REPO / app / "compose.yaml").read_text(encoding="utf-8"))
-            self.assertEqual(unreadable, [], f"{app}/compose.yaml: ports this check can't read")
-            result[app] = ports
+            result[app] = []
+            files = sorted((REPO / app).glob("compose*.yaml"))
+            self.assertIn(REPO / app / "compose.yaml", files, f"{app} has no compose.yaml")
+            for path in files:
+                ports, unreadable = published(path.read_text(encoding="utf-8"))
+                self.assertEqual(unreadable, [], f"{app}/{path.name}: ports this check can't read")
+                result[app] += ports
         return result
 
     def test_every_published_port_is_loopback_only(self) -> None:
@@ -91,10 +99,11 @@ class HostPorts(unittest.TestCase):
                 self.assertNotIn(port, owners, f"{app} {service} reuses {port} ({owners.get(port)})")
                 owners[port] = f"{app}/{service}"
                 self.assertNotIn(port, AGENT_PORTS, f"{app} {service} publishes the agent's port {port}")
-                if app != "warehouse":
-                    self.assertNotIn(port, WAREHOUSE_PORTS, f"{app} {service} publishes the lab's port {port}")
-                else:
-                    self.assertIn(port, WAREHOUSE_PORTS, f"warehouse {service} publishes unexpected {port}")
+                for owner, owned in OWNED.items():
+                    if owner != app:
+                        self.assertNotIn(port, owned, f"{app} {service} publishes {owner}'s port {port}")
+                if app in OWNED:
+                    self.assertIn(port, OWNED[app], f"{app} {service} publishes unexpected {port}")
 
     def test_the_parser_rejects_what_it_cannot_read(self) -> None:
         good = ('services:\n  web:\n    ports: ["127.0.0.1:8765:8000", "127.0.0.1:${LAB_CONSOLE_PORT:-8767}:8002"]\n'

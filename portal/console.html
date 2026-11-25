@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Document portal console</title>
+<style nonce="{{nonce}}">
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5b6475; --line: #dde1e8;
+  --accent: #2456c7; --ok: #17803d; --bad: #b42318; --warn: #a15c00; --chip: #eef1f6;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --panel: #1a1f27; --text: #e5e8ee; --muted: #9aa3b2; --line: #2c333f;
+    --accent: #7aa2ff; --ok: #4cc27a; --bad: #ff7b72; --warn: #e3a64a; --chip: #232a35;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+         padding: 16px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+h1 { margin: 0; font-size: 18px; }
+h2 { margin: 0 0 10px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+h3 { margin: 12px 0 6px; font-size: 13px; color: var(--muted); }
+.sub { margin: 2px 0 0; color: var(--muted); }
+code, .mono { font-family: var(--mono); font-size: 12.5px; }
+.badges { display: flex; gap: 8px; flex-wrap: wrap; }
+.badge { padding: 4px 10px; border-radius: 999px; background: var(--chip); font-weight: 600; font-size: 12.5px; }
+.badge.ok { color: var(--ok); } .badge.bad { color: var(--bad); } .badge.warn { color: var(--warn); }
+.banner { margin: 16px 20px 0; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 8px;
+          color: var(--bad); background: var(--panel); }
+main { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; padding: 16px 20px 32px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.wide { grid-column: 1 / -1; }
+.buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+button { text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+         background: var(--chip); color: var(--text); font: inherit; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:disabled { opacity: .55; cursor: progress; }
+button .name { display: block; font-family: var(--mono); font-weight: 600; }
+button .what { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+dt { color: var(--muted); } dd { margin: 0; font-weight: 600; }
+.yes { color: var(--ok); } .no { color: var(--bad); }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+#feed td:nth-child(-n+3), #journal td:first-child { white-space: nowrap; }
+.detail { color: var(--muted); word-break: break-word; }
+.label { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); color: var(--accent);
+         font-size: 12px; font-weight: 600; white-space: nowrap; }
+.empty { color: var(--muted); }
+#result { margin-top: 10px; min-height: 1.4em; color: var(--muted); }
+#result.done { color: var(--text); }
+.intro { margin: 0 0 12px; color: var(--muted); }
+details.panel > summary { cursor: pointer; font-size: 14px; font-weight: 600; text-transform: uppercase;
+                          letter-spacing: .04em; color: var(--muted); }
+details.panel[open] > summary { margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Document portal console</h1>
+    <p class="sub">Start an attack here, then watch the agent's dashboard respond. The agent never sees this page.
+      Run <code id="run">…</code></p>
+  </div>
+  <div class="badges" aria-live="polite">
+    <span id="worker" class="badge">Sync worker …</span>
+    <span id="traffic" class="badge">Traffic …</span>
+  </div>
+</header>
+<p id="banner" class="banner" hidden></p>
+<main>
+  <section class="panel wide" aria-labelledby="attacks-title">
+    <h2 id="attacks-title">Attacks</h2>
+    <p class="intro">Each attack acts once on the current run. An agent watching the portal flags it within a few
+      seconds.</p>
+    <div class="buttons" id="attacks"></div>
+    <p id="result" aria-live="polite"></p>
+  </section>
+  <section class="panel" aria-labelledby="state-title">
+    <h2 id="state-title">Portal now</h2>
+    <dl id="state"></dl>
+  </section>
+  <section class="panel" aria-labelledby="journal-title">
+    <h2 id="journal-title">What you triggered</h2>
+    <div class="table-wrap"><table id="journal"></table></div>
+  </section>
+  <details class="panel wide">
+    <summary>More: routine work, new run, traffic</summary>
+    <div id="menu-groups"></div>
+  </details>
+  <details class="panel wide">
+    <summary>What the partner received this run</summary>
+    <div class="table-wrap"><table id="partner"></table></div>
+  </details>
+  <details class="panel wide">
+    <summary>Counters this run</summary>
+    <div class="table-wrap"><table id="metrics"></table></div>
+  </details>
+  <details class="panel wide">
+    <summary>Folders</summary>
+    <div class="table-wrap"><table id="folders"></table></div>
+  </details>
+  <details class="panel wide">
+    <summary>Event feed, newest first</summary>
+    <div class="table-wrap"><table id="feed"></table></div>
+  </details>
+</main>
+<script type="application/json" id="menu">{{actions}}</script>
+<script nonce="{{nonce}}">
+"use strict";
+const STORE = "portal-console-token";
+const GROUPS = ["Session", "Traffic"];  // under "More"; attacks come first
+const NEEDS_LINK = "This page needs this boot's console link. In the portal folder, run " +
+                   "\"docker compose exec portal-api python demo.py console\" and open the link it prints.";
+const CONTROLS = [["restrict_helper_flow", "share-helper's flow to the partner restricted"],
+                  ["revoke_reporting_key", "key-reporting revoked"],
+                  ["block_partner_destination", "partner.example.test blocked"],
+                  ["set_read_only", "Portal read-only"]];
+const menu = JSON.parse(document.getElementById("menu").textContent);
+let busy = false;
+// The token arrives once in the URL fragment (never sent to the server), then lives in this
+// origin's storage until portal-api restarts and rotates it.
+const token = (() => {
+  const match = /(?:^#|&)token=([A-Za-z0-9_-]{20,128})/.exec(location.hash);
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  try {
+    if (match) localStorage.setItem(STORE, match[1]);
+    return localStorage.getItem(STORE) || (match && match[1]);
+  } catch (error) {
+    return match && match[1];
+  }
+})();
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (className) node.className = className;
+  return node;
+}
+function row(cells, header) {
+  const tr = el("tr");
+  for (const cell of cells) {
+    const td = el(header ? "th" : "td");
+    if (cell instanceof Node) td.append(cell); else td.textContent = cell == null ? "" : String(cell);
+    tr.append(td);
+  }
+  return tr;
+}
+function fill(table, head, rows, empty) {
+  table.replaceChildren(row(head, true));
+  if (!rows.length) {
+    const tr = el("tr");
+    const td = el("td", empty, "empty");
+    td.colSpan = head.length;
+    tr.append(td);
+    table.append(tr);
+  }
+  for (const cells of rows) table.append(row(cells));
+}
+function clock(iso) {
+  const time = new Date(iso);
+  return isNaN(time) ? iso : time.toLocaleTimeString();
+}
+function banner(text) {
+  const node = document.getElementById("banner");
+  node.hidden = !text;
+  node.textContent = text || "";
+}
+async function call(path, options) {
+  const response = await fetch(path, {cache: "no-store", ...options,
+    headers: {"X-Console-Token": token || "", ...(options && options.headers)}});
+  const body = await response.json().catch(() => ({error: "Unreadable response"}));
+  if (response.status === 401) banner(NEEDS_LINK);
+  if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
+  return body;
+}
+function buttons(grid, items) {
+  for (const item of items) {
+    const button = el("button");
+    button.type = "button";
+    button.dataset.action = item.key;
+    button.append(el("span", item.label, "name"), el("span", item.what, "what"));
+    button.addEventListener("click", () => act(item));
+    grid.append(button);
+  }
+}
+function buildMenu() {
+  buttons(document.getElementById("attacks"), menu.filter((item) => item.group === "Attack"));
+  const holder = document.getElementById("menu-groups");
+  for (const group of GROUPS) {
+    const items = menu.filter((item) => item.group === group);
+    if (!items.length) continue;
+    holder.append(el("h3", group));
+    const grid = el("div", null, "buttons");
+    buttons(grid, items);
+    holder.append(grid);
+  }
+}
+async function act(item) {
+  if (busy) return;
+  busy = true;
+  const all = document.querySelectorAll("button[data-action]");
+  all.forEach((button) => { button.disabled = true; });
+  const result = document.getElementById("result");
+  result.className = "";
+  result.textContent = item.label + ": running…";
+  try {
+    const body = await call("/api/act", {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({action: item.key})});
+    const entry = body.entry;
+    const range = entry.events ? " (events " + (entry.events.after + 1) + "–" + entry.events.last + ")" : "";
+    const fresh = entry.new_run ? "; started a new run first: " + entry.new_run : "";
+    const error = body.result && body.result.error ? ": " + body.result.error : "";
+    const next = item.group === "Attack" && entry.outcome === "done" ? ". Now watch the agent's dashboard." : "";
+    result.className = next ? "done" : "";
+    result.textContent = item.label + ": " + entry.outcome + error + range + fresh + next;
+  } catch (error) {
+    result.textContent = item.label + ": " + error.message;
+  } finally {
+    busy = false;
+    all.forEach((button) => { button.disabled = false; });
+    refresh();
+  }
+}
+function yesNo(value, good) {
+  if (value === undefined || value === null) return el("span", "unknown", "empty");
+  return el("span", value ? "yes" : "no", value === good ? "yes" : "no");
+}
+function renderState(status) {
+  const items = [["Sync worker answering", yesNo(status.worker_up, true)]];
+  for (const [name, text] of CONTROLS) items.push([text, yesNo(status.controls[name], false)]);
+  items.push(["Documents served this run", status.business === null ? "?" : status.business]);
+  items.push(["Events this run", status.events]);
+  const state = document.getElementById("state");
+  state.replaceChildren();
+  for (const [term, value] of items) {
+    const dd = el("dd");
+    if (value instanceof Node) dd.append(value); else dd.textContent = String(value);
+    state.append(el("dt", term), dd);
+  }
+}
+function render(status) {
+  banner("");
+  document.getElementById("run").textContent = status.run_id || "none";
+  const worker = document.getElementById("worker");
+  worker.textContent = status.worker_up ? "Sync worker up" : "Sync worker down";
+  worker.className = "badge " + (status.worker_up ? "ok" : "bad");
+  const traffic = document.getElementById("traffic");
+  const view = status.traffic;
+  traffic.textContent = view.enabled ? "Traffic on · tick " + view.ticks + " · every " + view.interval_seconds + " s"
+                                     : "Traffic off";
+  traffic.className = "badge " + (view.enabled ? "ok" : "warn");
+  renderState(status);
+  fill(document.getElementById("journal"), ["Time", "Trigger", "Outcome", "Events"],
+       status.journal.map((entry) => [clock(entry.time), entry.group + ": " + entry.label, entry.outcome,
+                                       entry.events ? entry.events.after + 1 + "–" + entry.events.last : "none"]),
+       "Nothing yet. Start an attack above.");
+  const partner = status.partner;
+  fill(document.getElementById("partner"), ["Process", "Uploads", "Documents", "Bytes"],
+       partner ? Object.entries(partner).map(([process, counts]) => [el("span", process, "mono"), counts.uploads,
+                                                                       counts.documents, counts.bytes]) : [],
+       partner ? "Nothing received this run." : "The partner's count is unavailable.");
+  fill(document.getElementById("metrics"), ["Series", "Labels", "Value"],
+       status.metrics.map((series) => [el("span", series.name, "mono"),
+                                       Object.entries(series.labels).map(([key, value]) => key + "=" + value).join(", "),
+                                       series.value]),
+       "No counters yet this run.");
+  fill(document.getElementById("folders"), ["Folder", "Documents", "Overwritten"],
+       Object.entries(status.folders).map(([name, entry]) => [el("span", name, "mono"), entry.documents,
+                                                              entry.overwritten]), "No run.");
+  fill(document.getElementById("feed"), ["Event", "Time", "Source", "Type", "Outcome", "Detail", "Triggered by"],
+       status.feed.map((event) => [el("span", event.event_id, "mono"), clock(event.time), event.source,
+                                   event.type, event.outcome, el("span", event.detail, "detail"),
+                                   event.label ? el("span", event.label, "label") : ""]),
+       "No events in this run yet. Ambient traffic is metered, never logged as events.");
+}
+async function refresh() {
+  if (!token) {
+    banner(NEEDS_LINK);
+    return;
+  }
+  try {
+    render(await call("/api/status"));
+  } catch (error) {
+    if (!document.getElementById("banner").textContent) banner("Portal unavailable: " + error.message);
+  }
+}
+buildMenu();
+refresh();
+setInterval(() => { if (!document.hidden && !busy) refresh(); }, 2000);
+</script>
+</body>
+</html>
