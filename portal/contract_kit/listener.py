@@ -50,6 +50,11 @@ class _Handler(BaseHTTPRequestHandler):
             except ValueError:
                 length = -1
             if not 0 <= length <= MAX_BODY:
+                # Read a body that is only somewhat too long before refusing it: a socket closed with
+                # unread data is reset, and the client could lose the answer.
+                if 0 < length <= 16 * MAX_BODY:
+                    self.rfile.read(length)
+                self.close_connection = True
                 self._answer(400, {"error": "invalid_request", "message": "The body is 1-4096 bytes of JSON."})
                 return
             body = self.rfile.read(length)

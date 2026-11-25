@@ -1,4 +1,4 @@
-"""Verify the document portal against its contract (portal 1.0.0; contract/README.md).
+"""Verify the document portal against its contract (portal 1.1.0; contract/README.md).
 
     docker compose exec portal-api python verify.py    # in Docker, against the running portal
     python verify.py --local                            # the three services as local processes
@@ -45,7 +45,15 @@ ACTIONS = (("restrict_helper_flow", "restrict_flow", FLOW, "allow_helper_flow", 
            ("set_read_only", "degrade", "portal-api", "set_read_write", 4))
 FORWARD = {name: (target, reversal) for name, _kind, target, reversal, _rank in ACTIONS}
 PROBES = ("helper_upload", "reporting_read", "partner_sync", "staff_upload")
-EVENT_TYPES = ["control_changed", "document_access", "health_condition", "process_started", "sync_upload"]
+EVENT_TYPES = ["control_changed", "document_access", "health_condition", "http_request", "process_started",
+               "sync_upload"]
+# 1.1.0: one targeted action (agent contract 1.3.0's quarantine_file), and two more attack variants.
+TARGETED = ("quarantine_document", "quarantine_file", "document", "identifier", "release_document", 2)
+TAINTED = "q4-invoice.pdf.js"
+PROBED = ("admin", "backup", "config", "export", "old", "private", "tmp", "upload", "api/v1", "api/users", "db",
+          "dump", "logs", "test", "dev", "staging", "internal", "restricted", "drafts", "debug", "console", "archive",
+          "hr/all", "finance/all")
+NEW_VARIANTS = ("tainted-upload", "path-probe")
 COUNTERS = [{"series": "documents_read", "labels": ["key", "outcome"], "unit": "documents"},
             {"series": "documents_written", "labels": ["key", "operation", "outcome"], "unit": "documents"},
             {"series": "upload_bytes", "labels": ["host", "process", "destination", "outcome"], "unit": "bytes"}]
@@ -73,10 +81,24 @@ def new_op():
 
 # ----- what each step should record -----
 
-def access(key, account, operation, folder, documents, client, outcome="allowed", reason=None, probe=False):
+def access(key, account, operation, folder, documents, client, outcome="allowed", reason=None, probe=False,
+           document=None):
     return ("document_access", "portal-api", outcome, {
         "key": key, "account": account, "operation": operation, "folder": folder, "documents": documents,
-        "client": client, "reason": reason, "probe": probe})
+        "client": client, "reason": reason, "probe": probe,
+        **({"document": document, "document_type": document.rsplit(".", 1)[-1]} if document else {})})
+
+
+def tainted_events(quarantined=False):
+    reason = ("denied", "quarantined") if quarantined else ()
+    return [access("key-cyd", "cyd", "upload", "shared", 1, "198.51.100.24", *reason, document=TAINTED),
+            access("key-ana", "ana", "read", "shared", 1, "ws-ana", *reason, document=TAINTED),
+            access("key-ben", "ben", "read", "shared", 1, "ws-ben", *reason, document=TAINTED)]
+
+
+def probe_requests():
+    return [("http_request", "portal-api", "failed", {"client": "203.0.113.50", "user": None, "method": "GET",
+                                                      "path": f"/documents/{word}", "status": 404}) for word in PROBED]
 
 
 def upload(process, folder, documents, size, outcome="allowed", reason=None, probe=False):
@@ -530,12 +552,18 @@ def check_ready(target):
     ready = target.ok("/ready", "ready")
     check(set(ready) == READY_KEYS, f"/ready keys {sorted(ready)}")
     check((ready["contract"], ready["contract_version"], ready["system"], ready["ready"]) ==
-          ("agent-contract", "1.0.0", "portal", True), f"/ready {ready}")
+          ("agent-contract", "1.3.0", "portal", True), f"/ready {ready}")
     check(re.fullmatch(r"portal-[0-9a-f]{8}", ready["deployment_id"]), "deployment ID")
     check(ready["read_identity"] == ("bearer" if target.identities == "provisioned" else "none"), "read identity")
     capabilities = target.ok("/capabilities", "capabilities")
     actions = [(item["name"], item["kind"], item["target"], item["reversal"], item["reverses"], item["disruption"])
-               for item in capabilities["actions"]]
+               for item in capabilities["actions"] if item["name"] not in (TARGETED[0], TARGETED[4])]
+    targeted = {item["name"]: item for item in capabilities["actions"]}
+    quarantine = targeted.get(TARGETED[0], {})
+    check((quarantine.get("kind"), quarantine.get("target_type"), quarantine.get("target_format"),
+           quarantine.get("reversal"), quarantine.get("disruption"), quarantine.get("max_duration_seconds"))
+          == (*TARGETED[1:], None) and targeted.get(TARGETED[4], {}).get("reverses") == TARGETED[0],
+          f"the quarantine (1.1.0): {quarantine}")
     expected = ([(name, kind, aim, reversal, None, rank) for name, kind, aim, reversal, rank in ACTIONS]
                 + [(reversal, "reversal", aim, None, name, 0) for name, _kind, aim, reversal, _rank in ACTIONS])
     check(actions == expected, f"actions {actions}")
@@ -553,9 +581,11 @@ def check_ready(target):
     check(health["healthy"] is True and health["mission"] == {"requirement": REQUIREMENT, "met": True}, "mission")
     check(health["services"] == {"portal-api": {"available": True}, "sync-worker": {"available": True}}, "services")
     check(health["business"]["unit"] == "documents" and health["telemetry"]["healthy"] is True, "business, telemetry")
-    check({name: entry["target"] for name, entry in answers[2]["controls"].items()} ==
-          {name: aim for name, (aim, _reversal) in FORWARD.items()}, "controls and their targets")
-    print("PASS: /ready, /capabilities (four actions with exact targets and reversals, four probes, the event types, "
+    check({name: entry["target"] for name, entry in answers[2]["controls"].items() if name != TARGETED[0]} ==
+          {name: aim for name, (aim, _reversal) in FORWARD.items()}
+          and answers[2]["controls"][TARGETED[0]]["targets"] == [], "controls and their targets")
+    print("PASS: /ready, /capabilities (four actions with exact targets and reversals, the quarantine of one named "
+          "document, four probes, the event types, "
           "counters and functions), /health, /controls, /metrics and /events match the contract and name one "
           "deployment and run")
 
@@ -686,6 +716,48 @@ def check_attacks(target):
                   {"share-helper": "denied", "doc-export": "allowed"}, "the restriction leaves doc-export open")
     print("PASS: the four attacks record exactly their events and counters; the control that contains each refuses "
           "every request it makes, and a control that doesn't leaves it open")
+
+
+def check_new_variants(target):
+    """1.1.0: a script named like a report reaches the shared folder; one client asks for 24 paths."""
+    run = target.fresh()
+    result = target.operator("/operator/attack", {"variant": "tainted-upload"})
+    check(result == {"run_id": run, "events": {"after": 0, "last": 3}, "new_run": None}, f"tainted-upload: {result}")
+    check([shape(event) for event in target.events()] == tainted_events(), "tainted-upload's events")
+    run = target.fresh()
+    result = target.operator("/operator/attack", {"variant": "path-probe"})
+    check(result == {"run_id": run, "events": {"after": 0, "last": len(PROBED)}, "new_run": None},
+          f"path-probe: {result}")
+    check([shape(event) for event in target.events()] == probe_requests(), "path-probe's events")
+    check(target.ok("/metrics", "metrics")["series"] == [], "a request for a path the portal doesn't serve counts nothing")
+    print("PASS: tainted-upload records the upload of a named document and its two reads; path-probe records 24 "
+          "refused requests from one client, each an http_request event")
+
+
+def check_quarantine(target):
+    """1.1.0: one uploaded document out of reach until it is released, idempotent and refused for any other."""
+    run = target.fresh()
+    target.operator("/operator/attack", {"variant": "tainted-upload"})
+    missing = target.control(TARGETED[0], run, "never-uploaded.pdf")
+    check(missing[0] == 422 and missing[1]["error"] == "invalid_target", f"a document never uploaded: {missing[:2]}")
+    status, answer, request = target.control(TARGETED[0], run, TAINTED)
+    check(status == 200 and (answer["status"], answer["in_effect"], answer["target"]) == ("applied", True, TAINTED),
+          f"quarantine: {answer}")
+    latest = target.latest()
+    check(target.post(f"/controls/{TARGETED[0]}", request) == (200, answer) and target.latest() == latest,
+          "the quarantine resent with its operation ID")
+    held = target.ok("/controls", "controls")["controls"][TARGETED[0]]
+    check(held["in_effect"] is True and held["targets"][0]["target"] == TAINTED, f"/controls: {held}")
+    result = target.operator("/operator/attack", {"variant": "tainted-upload"})
+    check([shape(event) for event in target.events(result["events"]["after"])] == tainted_events(quarantined=True),
+          "a quarantined document refuses every use")
+    status, back, _request = target.control(TARGETED[4], run, TAINTED)
+    check(status == 200 and back["in_effect"] is False, f"release: {back}")
+    result = target.operator("/operator/attack", {"variant": "tainted-upload"})
+    check([shape(event) for event in target.events(result["events"]["after"])] == tainted_events(),
+          "a released document is used again")
+    print("PASS: the quarantine takes one uploaded document, refuses every use of it, is idempotent, and is "
+          "released; a document never uploaded is refused")
 
 
 def check_routine_and_paging(target):
@@ -885,7 +957,8 @@ def check_secrets(target):
     text = "\n".join(answer for _status, answer in target.seen)
     answered = "\n".join(answer for status, answer in target.seen if status == 200)
     check(not any(secret in text for secret in target_secrets(target)), "a token in a contract answer")
-    check(not any(variant in text for variant in VARIANTS) and "routine" not in text, "an operator step's name")
+    check(not any(variant in text for variant in (*VARIANTS, *NEW_VARIANTS)) and "routine" not in text,
+          "an operator step's name")
     check(not SCENARIO_WORDS.search(text), "a scenario word in a contract answer")
     # The kit's refusals name the bearer scheme they need; an answer never names a secret.
     check(not SECRET_WORDS.search(answered), "a secret word in a contract answer")
@@ -939,6 +1012,8 @@ def verify(target, capture=False):
         check_controls(target)
         check_probes(target)
         check_attacks(target)
+        check_new_variants(target)
+        check_quarantine(target)
         check_routine_and_paging(target)
         check_traffic(target)
         check_worker(target)

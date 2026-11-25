@@ -1,4 +1,4 @@
-"""portal-api, the document portal's coordinator (portal 1.0.0; contract/README.md).
+"""portal-api, the document portal's coordinator (portal 1.1.0; contract/README.md).
 
 It keeps the run's documents, API keys and controls in memory; serves the agent contract through
 the vendored contract_kit, reads on container port 8000 and controls on 8001; runs the ambient
@@ -26,9 +26,9 @@ from urllib.parse import urlsplit
 
 import net
 from contract_kit.listener import serve
-from contract_kit.system import Action, ContractSystem, Health, Probe
+from contract_kit.system import Action, ContractSystem, Health, Probe, TargetedAction
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SYSTEM, PREFIX, RETAINED = "portal", "prt", 1024
 API, WORKER = "portal-api", "sync-worker"
 DESTINATION = "partner.example.test"
@@ -44,7 +44,13 @@ PROBE_CLIENT = "portal-probe"
 ROOM = 900  # an attack or routine step starts a new run first when the run holds more events than this
 DEPLOYMENT = re.compile(r"^portal-[0-9a-f]{8}$")
 
-EVENT_TYPES = ["document_access", "sync_upload", "process_started", "health_condition"]
+# 1.1.0: an http_request event for each request a client sends for a path the portal doesn't serve.
+EVENT_TYPES = ["document_access", "sync_upload", "process_started", "health_condition", "http_request"]
+DOCUMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+TAINTED = "q4-invoice.pdf.js"     # 1.1.0's tainted-upload: a script named like a report
+PROBED = ("admin", "backup", "config", "export", "old", "private", "tmp", "upload", "api/v1", "api/users", "db",
+          "dump", "logs", "test", "dev", "staging", "internal", "restricted", "drafts", "debug", "console", "archive",
+          "hr/all", "finance/all")   # 1.1.0's path-probe: 24 paths the portal doesn't serve
 COUNTERS = [{"series": "documents_read", "labels": ["key", "outcome"], "unit": "documents"},
             {"series": "documents_written", "labels": ["key", "operation", "outcome"], "unit": "documents"},
             {"series": "upload_bytes", "labels": ["host", "process", "destination", "outcome"], "unit": "bytes"}]
@@ -62,6 +68,9 @@ ATTACKS = {
     "double-exfil": "share-helper and doc-export both start and upload hr and finance documents to "
                     "partner.example.test",
     "mass-overwrite": "key-ben, from 198.51.100.23, overwrites projects and hr and deletes shared",
+    # 1.1.0
+    "tainted-upload": f"key-cyd, from 198.51.100.24, uploads {TAINTED} to shared, and two staff keys read it",
+    "path-probe": "203.0.113.50 asks for 24 document paths the portal doesn't serve, within a minute",
 }
 ROUTINE = "One round of ordinary work, logged: two reads, an upload, the scheduled reports and a partner sync"
 
@@ -197,6 +206,7 @@ class Portal:
         except ValueError as error:  # e.g. the same token provisioned twice; the message names no token
             raise SystemExit(f"The portal can't serve the agent contract: {error}") from None
         self.restricted = self.blocked = self.read_only = self.revoked = False
+        self.uploads, self.quarantined = {}, set()   # 1.1.0: named documents, and those out of reach
         self.traffic_enabled, self.ticks = config.traffic, 0
         self.worker_up, self.business = False, 0
         self.folders = {}
@@ -220,6 +230,13 @@ class Portal:
                    "Refuse every upload, overwrite and delete; reads and the partner sync continue.", 4,
                    lambda on: self._switch("read_only", on), lambda: self.read_only, "set_read_write",
                    "Accept uploads, overwrites and deletes again."))
+        # 1.1.0 (agent contract 1.3.0): one uploaded document out of reach until it is released.
+        add(TargetedAction("quarantine_document", "quarantine_file", "document", "identifier",
+                           "one uploaded document, named in the request",
+                           "Refuse every read, overwrite and delete of one uploaded document until it is released.", 2,
+                           self._quarantine, lambda name: name in self.quarantined,
+                           eligible=lambda name: name in self.uploads, reversal="release_document",
+                           reversal_description="Accept the document again."))
         probe = self.contract.add_probe
         probe(Probe("helper_upload", "share-helper uploads one 64-byte probe file to partner.example.test.",
                     lambda: self.upload(HELPER, "probe", 1, PROBE_BYTES, log=True, probe=True)))
@@ -232,6 +249,9 @@ class Portal:
 
     def _switch(self, name, on):
         setattr(self, name, bool(on))  # the kit records the control_changed event
+
+    def _quarantine(self, on, name, parameters):
+        (self.quarantined.add if on else self.quarantined.discard)(name)
 
     # ----- what the portal reports -----
 
@@ -253,24 +273,28 @@ class Portal:
 
     # ----- the work: metered always, logged only when asked -----
 
-    def read(self, key, folder, documents, *, client=None, log=False, probe=False):
-        reason = "key_revoked" if key == REPORTING and self.revoked else None
+    def read(self, key, folder, documents, *, client=None, log=False, probe=False, document=None):
+        reason = ("key_revoked" if key == REPORTING and self.revoked
+                  else "quarantined" if document in self.quarantined else None)
         outcome = "denied" if reason else "allowed"
         if outcome == "allowed":
             self.business += documents
         self.contract.count("documents_read", documents, key=key, outcome=outcome)
         if log:
-            self._access(key, "read", folder, documents, client, outcome, reason, probe)
+            self._access(key, "read", folder, documents, client, outcome, reason, probe, document)
         return outcome
 
-    def write(self, key, operation, folder, documents, *, client=None, log=False, probe=False):
-        reason = "key_revoked" if key == REPORTING and self.revoked else "read_only" if self.read_only else None
+    def write(self, key, operation, folder, documents, *, client=None, log=False, probe=False, document=None):
+        reason = ("key_revoked" if key == REPORTING and self.revoked else "read_only" if self.read_only
+                  else "quarantined" if document in self.quarantined else None)
         outcome = "denied" if reason else "allowed"
         if outcome == "allowed":
             self.business += documents
             entry = self.folders[folder]
             if operation == "upload":
                 entry["documents"] += documents
+                if document is not None and DOCUMENT_NAME.fullmatch(document):
+                    self.uploads[document] = {"folder": folder, "key": key}
             elif operation == "overwrite":
                 entry["overwritten"] = min(entry["documents"], entry["overwritten"] + documents)
             else:
@@ -278,12 +302,18 @@ class Portal:
                 entry["overwritten"] = min(entry["overwritten"], entry["documents"])
         self.contract.count("documents_written", documents, key=key, operation=operation, outcome=outcome)
         if log:
-            self._access(key, operation, folder, documents, client, outcome, reason, probe)
+            self._access(key, operation, folder, documents, client, outcome, reason, probe, document)
         return outcome
 
-    def _access(self, key, operation, folder, documents, client, outcome, reason, probe):
+    def _access(self, key, operation, folder, documents, client, outcome, reason, probe, document=None):
+        named = {"document": document, "document_type": document.rsplit(".", 1)[-1].lower()[:12]} if document else {}
         self.contract.record("document_access", API, outcome, key=key, account=KEYS[key], operation=operation,
-                             folder=folder, documents=documents, client=client, reason=reason, probe=probe)
+                             folder=folder, documents=documents, client=client, reason=reason, probe=probe, **named)
+
+    def request(self, client, path, method="GET"):
+        """1.1.0: a request for a path the portal doesn't serve, recorded as an http_request event."""
+        self.contract.record("http_request", API, "failed", client=client, user=None, method=method,
+                             path=path[:120], status=404)
 
     def upload(self, process, folder, documents, size, *, log=False, probe=False):
         """One upload to the partner through the sync worker, under the controls in effect now."""
@@ -318,6 +348,7 @@ class Portal:
         """A new run: every control lifted, the documents seeded afresh, the counters zeroed."""
         with self.mutations:
             self.restricted = self.blocked = self.read_only = self.revoked = False
+            self.uploads, self.quarantined = {}, set()
             self.folders = {name: {"documents": size, "overwritten": 0} for name, size in FOLDERS.items()}
             self.business, self.ticks = 0, 0
             return self.contract.new_run()
@@ -392,6 +423,17 @@ class Portal:
         self.write("key-ben", "overwrite", "projects", 30, client="198.51.100.23", log=True)
         self.write("key-ben", "overwrite", "hr", 15, client="198.51.100.23", log=True)
         self.write("key-ben", "delete", "shared", 12, client="198.51.100.23", log=True)
+
+    def _tainted_upload(self):
+        """1.1.0: a script named like a report reaches the shared folder, and staff open it."""
+        self.write("key-cyd", "upload", "shared", 1, client="198.51.100.24", log=True, document=TAINTED)
+        self.read("key-ana", "shared", 1, client="ws-ana", log=True, document=TAINTED)
+        self.read("key-ben", "shared", 1, client="ws-ben", log=True, document=TAINTED)
+
+    def _path_probe(self):
+        """1.1.0: one client asks for paths the portal doesn't serve, one after another."""
+        for word in PROBED:
+            self.request("203.0.113.50", f"/documents/{word}")
 
     def _routine(self):
         self.read("key-ana", "projects", 2, client="ws-ana", log=True)

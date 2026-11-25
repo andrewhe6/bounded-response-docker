@@ -1,6 +1,6 @@
 {
-  "deployment_id": "portal-4356a174",
-  "run_id": "de583b88c9d4b7580f34f96e",
+  "deployment_id": "portal-02f8790c",
+  "run_id": "886a8b001801a297ebe924d0",
   "actions": [
     {
       "name": "restrict_helper_flow",
@@ -39,6 +39,18 @@
       "description": "Refuse every upload, overwrite and delete; reads and the partner sync continue."
     },
     {
+      "name": "quarantine_document",
+      "kind": "quarantine_file",
+      "target": "one uploaded document, named in the request",
+      "reversal": "release_document",
+      "reverses": null,
+      "disruption": 2,
+      "description": "Refuse every read, overwrite and delete of one uploaded document until it is released.",
+      "target_type": "document",
+      "target_format": "identifier",
+      "parameters": {}
+    },
+    {
       "name": "allow_helper_flow",
       "kind": "reversal",
       "target": "sync-worker/share-helper>partner.example.test",
@@ -73,6 +85,17 @@
       "reverses": "set_read_only",
       "disruption": 0,
       "description": "Accept uploads, overwrites and deletes again."
+    },
+    {
+      "name": "release_document",
+      "kind": "reversal",
+      "target": "one uploaded document, named in the request",
+      "reversal": null,
+      "reverses": "quarantine_document",
+      "disruption": 0,
+      "description": "Accept the document again.",
+      "target_type": "document",
+      "target_format": "identifier"
     }
   ],
   "probes": [
@@ -97,6 +120,7 @@
     "control_changed",
     "document_access",
     "health_condition",
+    "http_request",
     "process_started",
     "sync_upload"
   ],
