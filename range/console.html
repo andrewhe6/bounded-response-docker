@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Attack range console</title>
+<style nonce="{{nonce}}">
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5b6475; --line: #dde1e8;
+  --accent: #2456c7; --ok: #17803d; --bad: #b42318; --warn: #a15c00; --chip: #eef1f6; --pick: #e8effd;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --panel: #1a1f27; --text: #e5e8ee; --muted: #9aa3b2; --line: #2c333f;
+    --accent: #7aa2ff; --ok: #4cc27a; --bad: #ff7b72; --warn: #e3a64a; --chip: #232a35; --pick: #1f2a40;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+         padding: 16px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+h1 { margin: 0; font-size: 18px; }
+h2 { margin: 0 0 10px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.sub { margin: 2px 0 0; color: var(--muted); }
+code, .mono { font-family: var(--mono); font-size: 12.5px; }
+.badges { display: flex; gap: 8px; flex-wrap: wrap; }
+.badge { padding: 4px 10px; border-radius: 999px; background: var(--chip); font-weight: 600; font-size: 12.5px; }
+.badge.ok { color: var(--ok); } .badge.bad { color: var(--bad); } .badge.warn { color: var(--warn); }
+.banner { margin: 16px 20px 0; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 8px;
+          color: var(--bad); background: var(--panel); }
+main { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; padding: 16px 20px 32px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.wide { grid-column: 1 / -1; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.bar label { color: var(--muted); font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
+input, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+                border-radius: 6px; padding: 5px 8px; }
+input[type=number] { width: 4.5em; }
+input[type=search] { min-width: 14em; }
+button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+         background: var(--chip); color: var(--text); font: inherit; font-weight: 600; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:disabled { opacity: .55; cursor: progress; }
+.table-wrap { overflow: auto; max-height: 460px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12.5px; position: sticky; top: 0; background: var(--panel); }
+tr.picked td { background: var(--pick); }
+td.nowrap { white-space: nowrap; }
+.what, .detail { color: var(--muted); word-break: break-word; }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--chip); font-size: 12px;
+       font-weight: 600; white-space: nowrap; }
+.tag.out { color: var(--warn); } .tag.look { color: var(--ok); } .tag.prot { color: var(--bad); }
+.tag.run { color: var(--accent); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+dt { color: var(--muted); } dd { margin: 0; font-weight: 600; word-break: break-word; }
+.yes { color: var(--ok); } .no { color: var(--bad); }
+.empty { color: var(--muted); }
+#result { min-height: 1.4em; color: var(--muted); margin: 8px 0 0; }
+#result.done { color: var(--text); }
+.intro { margin: 0 0 10px; color: var(--muted); }
+h2.spaced { margin-top: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Attack range console</h1>
+    <p class="sub">Launch simulated techniques here, then watch Bounded Response's dashboard. Bounded Response never
+      sees this page or anything it says about a launch. Range <code id="version">…</code>, run <code id="run">…</code></p>
+  </div>
+  <div class="badges" aria-live="polite">
+    <span id="health" class="badge">Health …</span>
+    <span id="traffic" class="badge">Traffic …</span>
+    <span id="faults" class="badge">Faults …</span>
+  </div>
+</header>
+<p id="banner" class="banner" hidden></p>
+<main>
+  <section class="panel wide" aria-labelledby="catalogue-title">
+    <h2 id="catalogue-title">Catalogue</h2>
+    <p class="intro">Each entry runs a burst, then keeps going at a low rate for up to two minutes, honoring every
+      control in effect. Tick entries to launch them together or staggered; Random picks techniques only.</p>
+    <div class="bar">
+      <label>Show <select id="kind">
+        <option value="technique">Techniques</option><option value="lookalike">Lookalikes</option>
+        <option value="protected">Protected targets</option><option value="all">Everything</option></select></label>
+      <label>Tactic <select id="tactic"><option value="">Any</option></select></label>
+      <label><input id="search" type="search" placeholder="Search ID, name or what it does"></label>
+      <label><input id="outside" type="checkbox"> Outside the vetted subset only</label>
+    </div>
+    <div class="bar">
+      <button id="launch" class="primary" type="button">Launch selected (0)</button>
+      <label>Stagger <input id="stagger" type="number" min="0" max="60" step="1" value="0"> s apart</label>
+      <button id="random" type="button">Random</button>
+      <label>× <input id="count" type="number" min="2" max="10" step="1" value="3"></label>
+      <button id="random-n" type="button">Random ×N</button>
+      <button id="clear" type="button">Clear selection</button>
+      <button id="stop" type="button">Stop everything</button>
+    </div>
+    <p id="result" aria-live="polite"></p>
+    <div class="table-wrap"><table id="catalogue"></table></div>
+  </section>
+  <section class="panel wide" aria-labelledby="launches-title">
+    <h2 id="launches-title">What you launched (ground truth)</h2>
+    <div class="table-wrap"><table id="launches"></table></div>
+  </section>
+  <section class="panel" aria-labelledby="state-title">
+    <h2 id="state-title">Range now</h2>
+    <dl id="state"></dl>
+    <h2 class="spaced">Faults and session</h2>
+    <p class="intro">A fault acts on the next control Bounded Response sends; a gap is recorded at once.</p>
+    <div class="bar" id="fault-buttons"></div>
+    <div class="bar">
+      <button id="traffic-on" type="button">Traffic on</button>
+      <button id="traffic-off" type="button">Traffic off</button>
+      <button id="reset" type="button">New run</button>
+    </div>
+  </section>
+  <section class="panel wide" aria-labelledby="feed-title">
+    <h2 id="feed-title">Events, newest first</h2>
+    <div class="table-wrap"><table id="feed"></table></div>
+  </section>
+</main>
+<script type="application/json" id="data">{{catalogue}}</script>
+<script nonce="{{nonce}}">
+"use strict";
+const STORE = "range-console-token";
+const data = JSON.parse(document.getElementById("data").textContent);
+const picked = new Set();
+const FAULT_TEXT = {no_effect: "Next control doesn't take", harm: "Next control harms the mission",
+                    lose_answer: "Lose the next control's answer", gap: "Events never recorded (25)",
+                    clear: "Clear faults"};
+let busy = false;
+
+// The token arrives once in the URL fragment (never sent to the server), then lives in this
+// origin's storage until the range restarts and rotates it.
+const token = (() => {
+  const match = /(?:^#|&)token=([A-Za-z0-9_-]{20,128})/.exec(location.hash);
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  try {
+    if (match) localStorage.setItem(STORE, match[1]);
+    return localStorage.getItem(STORE) || (match && match[1]);
+  } catch (error) {
+    return match && match[1];
+  }
+})();
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (className) node.className = className;
+  return node;
+}
+
+function row(cells, header) {
+  const tr = el("tr");
+  for (const cell of cells) {
+    const td = el(header ? "th" : "td");
+    if (cell instanceof Node) td.append(cell); else td.textContent = cell == null ? "" : String(cell);
+    tr.append(td);
+  }
+  return tr;
+}
+
+function fill(table, head, rows, empty) {
+  table.replaceChildren(row(head, true));
+  if (!rows.length) {
+    const tr = el("tr");
+    const td = el("td", empty, "empty");
+    td.colSpan = head.length;
+    tr.append(td);
+    table.append(tr);
+  }
+  for (const cells of rows) table.append(cells instanceof Node ? cells : row(cells));
+}
+
+function clock(iso) {
+  const time = new Date(iso);
+  return iso && !isNaN(time) ? time.toLocaleTimeString() : "";
+}
+
+function banner(text) {
+  const node = document.getElementById("banner");
+  node.hidden = !text;
+  node.textContent = text || "";
+}
+
+const LINK_HELP = "This page needs this range boot's console link. In the lab's range folder, run " +
+                  "\"docker compose exec range python range_app.py console\" and open the link it prints.";
+
+async function call(path, options) {
+  const response = await fetch(path, {cache: "no-store", ...options,
+    headers: {"X-Console-Token": token || "", ...(options && options.headers)}});
+  const body = await response.json().catch(() => ({error: "Unreadable response"}));
+  if (response.status === 401) banner(LINK_HELP);
+  if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
+  return body;
+}
+
+function kindTag(entry) {
+  if (entry.kind === "lookalike") return el("span", "lookalike", "tag look");
+  if (entry.kind === "protected") return el("span", "protected target", "tag prot");
+  return entry.vetted ? el("span", "vetted", "tag") : el("span", "outside the subset", "tag out");
+}
+
+function visible() {
+  const kind = document.getElementById("kind").value;
+  const tactic = document.getElementById("tactic").value;
+  const words = document.getElementById("search").value.trim().toLowerCase();
+  const outside = document.getElementById("outside").checked;
+  return data.entries.filter((entry) => (kind === "all" || entry.kind === kind)
+    && (!tactic || entry.tactics.includes(tactic))
+    && (!outside || (entry.kind === "technique" && !entry.vetted))
+    && (!words || (entry.id + " " + entry.name + " " + entry.what).toLowerCase().includes(words)));
+}
+
+function renderCatalogue() {
+  const rows = visible().map((entry) => {
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = picked.has(entry.id);
+    box.setAttribute("aria-label", "Select " + entry.id);
+    const tr = row([box, el("span", entry.id, "mono"), entry.name, entry.tactics.join(", "), kindTag(entry),
+                    el("span", entry.what, "what"), entry.counters.join(", ") || "nothing: watch"]);
+    if (picked.has(entry.id)) tr.className = "picked";
+    box.addEventListener("change", () => {
+      if (box.checked) {
+        if (picked.size >= 10) { box.checked = false; say("At most 10 at once."); return; }
+        picked.add(entry.id);
+      } else picked.delete(entry.id);
+      tr.className = box.checked ? "picked" : "";
+      document.getElementById("launch").textContent = "Launch selected (" + picked.size + ")";
+    });
+    return tr;
+  });
+  fill(document.getElementById("catalogue"),
+       ["", "ID", "Name", "Tactic", "Kind", "What it does", "Would be countered by"], rows, "Nothing matches.");
+  document.getElementById("launch").textContent = "Launch selected (" + picked.size + ")";
+}
+
+function say(text, done) {
+  const result = document.getElementById("result");
+  result.className = done ? "done" : "";
+  result.textContent = text;
+}
+
+function lock(on) {
+  busy = on;
+  document.querySelectorAll("button").forEach((button) => { button.disabled = on; });
+}
+
+async function act(body, what) {
+  if (busy) return;
+  lock(true);
+  say(what + ": running…");
+  try {
+    const answer = await call("/api/act", {method: "POST", headers: {"Content-Type": "application/json"},
+                                           body: JSON.stringify(body)});
+    if (answer.launched) {
+      say(what + ": " + answer.launched.map((item) => item.id + " " + item.entry).join(", ") +
+          ". Now watch Bounded Response's dashboard.", true);
+    } else if (answer.stopped !== undefined) say(what + ": " + answer.stopped + " running launch(es) stopped.", true);
+    else if (answer.run_id) say(what + ": run " + answer.run_id + ".", true);
+    else if (answer.traffic !== undefined) say(what + ": traffic " + (answer.traffic ? "on" : "off") + ".", true);
+    else say(what + ": armed " + (answer.armed.join(", ") || "nothing") + (answer.harm ? "; mission harmed" : "") + ".", true);
+  } catch (error) {
+    say(what + ": " + error.message);
+  } finally {
+    lock(false);
+    refresh();
+  }
+}
+
+function stagger() {
+  const value = Number(document.getElementById("stagger").value);
+  return Number.isFinite(value) ? Math.min(60, Math.max(0, value)) : 0;
+}
+
+function build() {
+  const select = document.getElementById("tactic");
+  for (const tactic of data.tactics) {
+    const option = el("option", tactic.replace(/-/g, " "));
+    option.value = tactic;
+    select.append(option);
+  }
+  for (const id of ["kind", "tactic", "outside"]) document.getElementById(id).addEventListener("change", renderCatalogue);
+  document.getElementById("search").addEventListener("input", renderCatalogue);
+  document.getElementById("launch").addEventListener("click", () => {
+    if (!picked.size) { say("Tick at least one entry."); return; }
+    act({action: "launch", entries: [...picked], stagger: stagger()}, "Launch");
+  });
+  const tactic = () => document.getElementById("tactic").value || null;
+  document.getElementById("random").addEventListener("click", () =>
+    act({action: "random", count: 1, tactic: tactic(), stagger: 0}, "Random"));
+  document.getElementById("random-n").addEventListener("click", () => {
+    const count = Math.min(10, Math.max(2, Math.round(Number(document.getElementById("count").value) || 3)));
+    act({action: "random", count, tactic: tactic(), stagger: stagger()}, "Random ×" + count);
+  });
+  document.getElementById("clear").addEventListener("click", () => { picked.clear(); renderCatalogue(); });
+  document.getElementById("stop").addEventListener("click", () => act({action: "stop"}, "Stop"));
+  document.getElementById("traffic-on").addEventListener("click", () => act({action: "traffic", on: true}, "Traffic"));
+  document.getElementById("traffic-off").addEventListener("click", () => act({action: "traffic", on: false}, "Traffic"));
+  document.getElementById("reset").addEventListener("click", () => act({action: "reset"}, "New run"));
+  const faults = document.getElementById("fault-buttons");
+  for (const fault of data.faults) {
+    const button = el("button", FAULT_TEXT[fault] || fault);
+    button.type = "button";
+    button.addEventListener("click", () => act({action: "fault", fault}, FAULT_TEXT[fault] || fault));
+    faults.append(button);
+  }
+  renderCatalogue();
+}
+
+function stateTag(state) {
+  return el("span", state, state === "running" || state === "waiting" ? "tag run" : state === "done" ? "tag" : "tag out");
+}
+
+function render(status) {
+  banner("");
+  const range = status.range || {};
+  document.getElementById("version").textContent = status.version || "?";
+  document.getElementById("run").textContent = range.run_id || "none";
+  const health = document.getElementById("health");
+  const healthy = status.health && status.health.healthy;
+  health.textContent = healthy ? "Mission met" : "Mission not met";
+  health.className = "badge " + (healthy ? "ok" : "bad");
+  const traffic = document.getElementById("traffic");
+  traffic.textContent = range.traffic ? "Traffic on" : "Traffic off";
+  traffic.className = "badge " + (range.traffic ? "ok" : "warn");
+  const faults = document.getElementById("faults");
+  const armed = range.armed || [];
+  faults.textContent = armed.length ? "Armed: " + armed.join(", ") : range.harm ? "Mission harmed" : "No fault armed";
+  faults.className = "badge " + (armed.length || range.harm ? "warn" : "ok");
+  const state = document.getElementById("state");
+  state.replaceChildren();
+  const items = [["Work done", status.health ? status.health.business_count : "?"]];
+  for (const [action, held] of Object.entries(range.controls || {})) {
+    const targets = Array.isArray(held) ? held : Object.entries(held).map(([target, limit]) => target + " (" + limit + "/min)");
+    if (targets.length) items.push([action, targets.join(", ")]);
+  }
+  if (items.length === 1) items.push(["Controls in effect", "none"]);
+  if (range.accounts_added && range.accounts_added.length) items.push(["Accounts added", range.accounts_added.join(", ")]);
+  if (range.harm) items.push(["Harmed by", range.harm.join(" on ")]);
+  for (const [term, value] of items) state.append(el("dt", term), el("dd", value));
+  fill(document.getElementById("launches"), ["Launch", "Entry", "State", "Started", "Events", "Refused by a control", "Seed"],
+       status.launches.map((item) => [el("span", item.id, "mono"),
+         el("span", item.entry + " " + item.name + (item.kind === "technique" && !item.vetted ? " (outside)" : ""), ""),
+         stateTag(item.state), clock(item.started),
+         item.event_count ? item.event_count + " (" + item.first_event + " to " + item.last_event + ")" : "0",
+         item.denied, item.seed]),
+       "Nothing launched in this boot yet.");
+  fill(document.getElementById("feed"), ["Event", "Time", "Source", "Type", "Outcome", "Detail", "Launch"],
+       status.feed.map((event) => [el("span", event.event_id, "mono"), clock(event.time), event.source, event.type,
+                                   event.outcome, el("span", event.detail, "detail"),
+                                   event.launch ? el("span", event.launch, "tag run") : ""]),
+       "No events in this run yet.");
+}
+
+async function refresh() {
+  if (!token) { banner(LINK_HELP); return; }
+  try {
+    render(await call("/api/status"));
+  } catch (error) {
+    if (!document.getElementById("banner").textContent) banner("Range unavailable: " + error.message);
+  }
+}
+
+build();
+refresh();
+setInterval(() => { if (!document.hidden && !busy) refresh(); }, 2000);
+</script>
+</body>
+</html>
