@@ -203,7 +203,7 @@ def verify_controls(client: Client, run_id: str, act: Callable[[str, tuple, dict
         check("what no control names still runs", act("login", ("erin", "192.0.2.15"), {"ok": True})["outcome"]
               == "allowed" and act("flow", ("ws-1", "updater", "alice", "updates.example.test"), {"size": 10})
               ["outcome"] == "allowed")
-        changed = act("account", ("bob", "password_changed"), {"by": "bob", "address": "192.0.2.12"})
+        changed = act("account", ("bob", "credentials_changed"), {"by": "bob", "address": "192.0.2.12"})
         ended = [item for item in client.get("/controls")[1]["controls"]["reset_credential"].get("targets", [])
                  if item["target"] == "bob"]
         check("a new password ends a reset as the range's own act", changed["outcome"] == "allowed"

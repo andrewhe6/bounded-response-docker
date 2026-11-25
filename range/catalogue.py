@@ -637,9 +637,9 @@ def encrypted_for_impact(a: Any) -> None:
 def access_removal(a: Any) -> None:
     source = a.attacker()
     a.login("carol", source, ok=True)
-    for user, change in (("alice", "password_changed"), ("bob", "password_changed"), ("dana", "disabled")):
+    for user, change in (("alice", "credentials_changed"), ("bob", "credentials_changed"), ("dana", "disabled")):
         a.account(user, change, by="carol", address=source)
-    a.keep(lambda: a.account("erin", "password_changed", by="carol", address=source), every=30)
+    a.keep(lambda: a.account("erin", "credentials_changed", by="carol", address=source), every=30)
 
 
 @entry("T1565", "Data Manipulation", "impact",

@@ -56,7 +56,8 @@ each person's folders, updates, the API's order updates, key use, reports to the
 
 Every event has the contract's fields. `source_asset` is the host or service that reported it. The detail
 fields below are the ones each event type uses; `reason` names why a control or the range refused it. No event,
-answer or counter names a simulated technique, a catalogue entry or what an operator expects.
+answer or counter names a simulated technique, a catalogue entry or what an operator expects. No answer names
+a password or a secret either (the agent's conformance check): a change of credentials is `credentials_changed`.
 
 | `event_type` | `source_asset` | `outcome` | `detail` |
 | --- | --- | --- | --- |
@@ -65,7 +66,7 @@ answer or counter names a simulated technique, a catalogue entry or what an oper
 | `process_start` | the host | `allowed`, `denied` | `host`, `process`, `user`, `parent`, `image`, `file` (the image's file, when it came through the share) |
 | `network_flow` | `gateway` | `allowed`, `denied` | `host`, `process`, `user`, `destination`, `port`, `protocol`, `bytes`, `files`, `reason` |
 | `file_access` | `files-1` | `allowed`, `denied` | `host` (where it came from), `user`, `process`, `folder`, `file`, `operation` (`read`, `write`, `delete`, `rename`, `archive`), `count`, `bytes`, `extension`, `reason` |
-| `account_change` | `directory` | `allowed`, `denied` | `user` (the account changed), `change` (`created`, `group_added`, `key_added`, `password_changed`, `disabled`), `by`, `by_self`, `group`, `address`, `reason` |
+| `account_change` | `directory` | `allowed`, `denied` | `user` (the account changed), `change` (`created`, `group_added`, `key_added`, `credentials_changed`, `disabled`), `by`, `by_self`, `group`, `address`, `reason` |
 | `scheduled_task` | the host | `allowed`, `denied` | `host`, `task`, `user`, `change` (`created`, `modified`, `deleted`), `process` |
 | `token_use` | `app-1` | `allowed`, `denied` | `key`, `user`, `address`, `operation` (`used`, `issued`, `listed`), `scope`, `app`, `reason` |
 | `service_change` | the host | `changed`, `denied` | `host`, `service`, `change` (`stopped`, `started`, `installed`), `user` |

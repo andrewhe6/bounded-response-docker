@@ -187,9 +187,9 @@ class Range:
             lambda target: target in self.accounts and target not in PROTECTED_ACCOUNTS, PROTECTED_ACCOUNTS,
             "lift_session_hold", "Let the account sign in again.", max_duration_seconds=900)
         add("reset_credential", "reset_credential", "account", "identifier", account,
-            "The account must set a new password before it signs in again.", 3, "resets",
+            "The account must set new credentials before it signs in again.", 3, "resets",
             lambda target: target in self.accounts and target not in PROTECTED_ACCOUNTS, PROTECTED_ACCOUNTS,
-            "cancel_reset", "Accept the account's current password again.")
+            "cancel_reset", "Accept the account's current credentials again.")
         add("disable_account", "disable_account", "account", "identifier", account,
             "Disable one account: nothing is done as it until it is enabled.", 3, "disabled",
             lambda target: target in self.accounts and target not in PROTECTED_ACCOUNTS, PROTECTED_ACCOUNTS,
@@ -402,7 +402,7 @@ class Range:
                     self.admins.add(user)
                 elif change == "disabled":
                     self.locked.add(user)
-                elif change == "password_changed":
+                elif change == "credentials_changed":
                     self.locked.discard(user)
                     if user == by and user in self.resets:
                         self.contract.end("reset_credential", user, "credentials_changed")
