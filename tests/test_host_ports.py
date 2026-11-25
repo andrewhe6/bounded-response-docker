@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APPS = ("warehouse", "orders", "portal")
+APPS = ("warehouse", "orders", "portal", "signin", "authlog")
 # 8000 is the agent's dashboard. The warehouse lab owns 8765 (read API), 8766
 # (control API), 8767 (its operator console) and 8769 (its agent-contract
 # adapter, 3.2.0); the document portal owns 8775 (the agent contract's reads),

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-contract-v1/control-request.schema.json",
+  "title": "POST /controls/{action} request",
+  "description": "One control, for its target and the run it was approved for, under a fresh operation ID; with the action's parameters and, for a temporary control, its duration (1.1.0).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operation_id",
+    "target",
+    "run_id"
+  ],
+  "properties": {
+    "operation_id": {
+      "$ref": "#/$defs/operation_id"
+    },
+    "target": {
+      "$ref": "#/$defs/text"
+    },
+    "run_id": {
+      "$ref": "#/$defs/run_id"
+    },
+    "parameters": {
+      "type": "object",
+      "maxProperties": 4,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,39}$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    },
+    "duration_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 86400
+    }
+  },
+  "$defs": {
+    "operation_id": {
+      "type": "string",
+      "pattern": "^OP-[0-9A-F]{12}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{5,63}$"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+# Demo sign-in app
+
+A small web app with synthetic accounts, for the bounded response agent's plan revision 9 (its
+demo of attaching "like USB-C"). People sign in with a name and a password; every attempt is the
+agent contract's standard `login` event. The app serves the agent contract 1.2.0 natively through
+its vendored `contract_kit`, with two controls whose target the request names; each declares the
+targets it refuses (`protected_targets` in `/capabilities`, contract 1.2.0), so the agent's draft
+protects them without anyone typing them:
+
+| Control | What it does | Reversal | The app refuses |
+| --- | --- | --- | --- |
+| `rate_limit_logins` | Limits one client's sign-in attempts per minute (1-30) for a while (at most an hour). The app lifts it by itself when its time is up, with or without an agent | `lift_login_limit` | its own health checker, `127.0.0.1` and `::1` |
+| `disable_account` | Disables one demo account until it is enabled again | `enable_account` | the `admin` account |
+
+Accounts: `alice`, `bob`, `carol`, `dana` and `admin`, each with the password `<name>-pass`.
+Everything is synthetic: client addresses come from the documentation range `198.51.100.0/24`,
+named in an `X-Demo-Client` header that the app honors only from inside its own container.
+
+## Run it
+
+With Docker Desktop running, from this folder:
+
+```powershell
+docker compose up -d --build --wait
+docker compose exec -T signin python verify.py
+```
+
+| Port (loopback only) | What |
+| --- | --- |
+| `127.0.0.1:8780` | The agent contract: reads, and controls under the control identity |
+| `127.0.0.1:8782` | The web app: `POST /login` with `{"user", "password"}`, `GET /ready` |
+
+Ambient sign-ins run every 5 seconds (`SIGNIN_TRAFFIC=off` stops them, `SIGNIN_TRAFFIC_INTERVAL`
+changes the pace): mostly right, now and then one mistyped password.
+
+## Operator CLI
+
+From this folder, against the running app:
+
+```powershell
+docker compose exec -T signin python signin.py attack                  # 8 failed sign-ins as dana from 198.51.100.7
+docker compose exec -T signin python signin.py attack --client 198.51.100.8 --user bob --count 20
+docker compose exec -T signin python signin.py routine --user alice    # one ordinary sign-in
+docker compose exec -T signin python signin.py status                  # the limits and disabled accounts
+docker compose exec -T signin python signin.py reset                   # a new run: every control lifted
+```
+
+## The agent
+
+Attach the agent with `bounded-agent attach signin-demo`: it finds the contract on 8780, makes the
+agent's read and control tokens, writes `compose.identities.yaml` beside them in its private
+folder, and starts the project with it once you say yes. The agent repository ships this app's
+reviewed manifest, reference and policy (`manifests/signin/`). Without the identities, reads stay
+open on loopback and no control can run.
+
+## Checks
+
+`verify.py` checks the app with no agent present, in three modes: in this process
+(`python verify.py --in-process`, its clock moved by the checks), as listeners on this computer
+(`python verify.py --local`), and in Docker (`docker compose exec -T signin python verify.py`; the
+control checks run when the agent's identities are provisioned). See [CHANGELOG.md](CHANGELOG.md)
+and the [contract](contract/README.md).
