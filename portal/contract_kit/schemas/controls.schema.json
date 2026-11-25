@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "agent-contract-v1/controls.schema.json",
   "title": "GET /controls",
-  "description": "Each control action's state: its exact target, whether it is in effect, and the event that last changed it.",
+  "description": "Each control action's state: its target, whether it is in effect, when a temporary control ends, and the event that last changed it; an action that takes its target from the request lists each target it holds (1.1.0).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -19,7 +19,7 @@
     },
     "controls": {
       "type": "object",
-      "minProperties": 1,
+      "minProperties": 0,
       "maxProperties": 32,
       "propertyNames": {
         "pattern": "^[a-z][a-z0-9_]{0,39}$"
@@ -45,6 +45,20 @@
               "null"
             ],
             "pattern": "^[a-z][a-z0-9]{1,7}-[0-9]{6,12}$"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|\\+00:00)$"
+          },
+          "targets": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/$defs/target_state"
+            }
           }
         }
       }
@@ -63,6 +77,38 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200
+    },
+    "target_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "in_effect",
+        "expires_at",
+        "changed_event"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/text"
+        },
+        "in_effect": {
+          "type": "boolean"
+        },
+        "expires_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|\\+00:00)$"
+        },
+        "changed_event": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z][a-z0-9]{1,7}-[0-9]{6,12}$"
+        }
+      }
     }
   }
 }

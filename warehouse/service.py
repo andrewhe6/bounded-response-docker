@@ -25,7 +25,7 @@ ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "3.2.0"
+CONTRACT_VERSION = "3.3.0"
 # A run's capacity (3.0.0): retained events, steps, and itemized orders the service accepts.
 RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 120, 240
 # The coordinator's peers (3.0.0 adds workstation-08, inventory and reporting).
@@ -88,9 +88,15 @@ ACTIVITIES = {"orders": (),
               "compromise": (("warehouse-helper", (DESTINATION, DROP)), ("archive-sync", (DESTINATION,)),
                              ("update-agent", ())),
               # 3.1.0: the approved reconciler, on its approved flow, uploads six oversized batches.
-              "siphon": (("inventory-reconciler", (DESTINATION,) * 6),)}
+              "siphon": (("inventory-reconciler", (DESTINATION,) * 6),),
+              # 3.3.0: a process that borrows the approved reconciler's name, running as the helper's account,
+              # uploads twice on the reconciler's approved flow. Only its account gives it away.
+              "masquerade": (("inventory-reconciler", (DESTINATION,) * 2),)}
 # The upload size a step activity gives a process, where it isn't the process's usual size.
-ACTIVITY_BYTES = {("siphon", "inventory-reconciler"): SIPHON_BYTES}
+ACTIVITY_BYTES = {("siphon", "inventory-reconciler"): SIPHON_BYTES,
+                  ("masquerade", "inventory-reconciler"): UPLOAD_BYTES["warehouse-helper"]}
+# 3.3.0: the account a step activity runs a process as, where it isn't the process's own.
+ACTIVITY_ACCOUNTS = {("masquerade", "inventory-reconciler"): ACCOUNT}
 # Which processes may send to each destination through the gateway.
 SENDERS = {DESTINATION: ("warehouse-helper", "inventory-reconciler", "archive-sync"), DROP: ("warehouse-helper",)}
 TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/state/control-token"))
@@ -649,6 +655,7 @@ class Lab:
                         processes = ()
                     for process, destinations in processes:
                         approved, account = PROCESSES[process]
+                        account = ACTIVITY_ACCOUNTS.get((body["activity"], process), account)
                         if account == ACCOUNT and not self.account_enabled:
                             # The helper runs as the disabled account: it never starts and sends nothing.
                             # Processes that run as other accounts are unaffected.

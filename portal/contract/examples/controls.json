@@ -1,6 +1,6 @@
 {
-  "deployment_id": "portal-4356a174",
-  "run_id": "de583b88c9d4b7580f34f96e",
+  "deployment_id": "portal-4f66592f",
+  "run_id": "dbcc72869db57f42dfa10bd2",
   "controls": {
     "restrict_helper_flow": {
       "target": "sync-worker/share-helper>partner.example.test",
@@ -21,6 +21,12 @@
       "target": "portal-api",
       "in_effect": false,
       "changed_event": null
+    },
+    "quarantine_document": {
+      "target": "one uploaded document, named in the request",
+      "in_effect": false,
+      "changed_event": null,
+      "targets": []
     }
   }
 }

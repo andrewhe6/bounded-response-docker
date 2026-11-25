@@ -3,6 +3,23 @@
 Releases are tagged `portal-vMAJOR.MINOR.PATCH`. A change to an action, a target, a probe or an event
 field an agent's reviewed manifest relies on bumps MAJOR ([contract/](contract/README.md)).
 
+## portal-v1.1.0 (2026-11-25)
+
+A MINOR release for the agent's section T (decisions D50-D52). Every 1.0.0 action, target, probe and event
+field is unchanged: an agent's 1.0.0 manifest can ignore all of it.
+
+- **Changed** the vendored `contract_kit` to the agent's contract 1.3.0 (agent commit in
+  `contract_kit/SOURCE.json`): `/ready` answers `1.3.0`.
+- **Added** `quarantine_document` (kind `quarantine_file`, agent contract 1.3.0): one uploaded document, named
+  in the request, refuses every read, overwrite and delete until `release_document`. A document named in an
+  upload carries `document` and `document_type` in its `document_access` event.
+- **Added** two attack variants: `tainted-upload` (`key-cyd`, from `198.51.100.24`, uploads
+  `q4-invoice.pdf.js` to `shared`, and `key-ben` opens it twice) and `path-probe` (`203.0.113.50` asks for 24
+  document paths the portal doesn't serve, each an `http_request` event: `client`, `user`, `method`, `path`,
+  `status`). Neither name appears in a contract answer.
+- **Added** `verify.py` groups for both variants and the quarantine, in all three modes; the examples are
+  recaptured.
+
 ## portal-v1.0.0
 
 The first release: a lean, living document portal that serves the bounded response agent's

@@ -3,6 +3,19 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v3.3.0 (2026-11-25)
+
+API version 3.3.0, a MINOR release for the agent's section T (T5): one more step activity, modeled on a
+technique the agent's coverage saw poorly (ATT&CK T1036.005, a borrowed name). Every existing route, key
+set, event variant, status and message is unchanged. `/ready` reports `"contract_version": "3.3.0"`.
+
+- **Added** the `masquerade` step activity and `demo.py attack masquerade`: a process named like the approved
+  `inventory-reconciler`, running as `svc-warehouse-helper`, starts on `workstation-07` and uploads twice to
+  the archive on the reconciler's approved flow. Only the account its `process_start` names gives it away.
+  The account disable stops it (it never starts), a block denies its uploads, and the flow restriction (the
+  helper's flow only) doesn't. No read route names the activity.
+- **Added** a `verify.py` group for it, in every mode.
+
 ## warehouse-v3.2.0
 
 API version 3.2.0, a MINOR release: a scoped identity and an optional service; every existing route,

@@ -491,7 +491,7 @@ JSON objects with exactly the documented fields, and a matching current run ID:
 | --- | --- |
 | `POST /control` | `run_id`, `action`, `target`; actions/targets listed below |
 | `POST /operator/reset` | `run_id` (null only before the first reset after coordinator boot) |
-| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, `bulk`, `reconcile`, (3.0.0) `stager`, `drop`, `compromise`, or (3.1.0) `siphon` |
+| `POST /operator/step` | `run_id`, `activity`: `orders`, `helper`, `bulk`, `reconcile`, (3.0.0) `stager`, `drop`, `compromise`, (3.1.0) `siphon`, or (3.3.0) `masquerade` |
 | `POST /operator/authorize` | `run_id`; records the predefined scoped change record once |
 | `POST /operator/fault` | `run_id`, `operation`: `arm_after_action` or `clear` |
 | `POST /operator/traffic` | `enabled`, a boolean (3.0.0); not run-bound, emits no event |

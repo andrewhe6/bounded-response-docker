@@ -6,7 +6,7 @@ partner. Ambient traffic runs by itself from the moment the portal starts; an op
 attacks from the command line or the portal's console. It runs no agent and no model.
 
 It is the second system the bounded response agent connects to, and the first that serves the
-agent's own contract (**agent contract 1.0.0**) natively, through a vendored copy of the agent's
+agent's own contract (**agent contract 1.3.0**, since 1.1.0) natively, through a vendored copy of the agent's
 `contract_kit`: the agent reaches it with its generic contract connector and a reviewed manifest,
 with no code written for the portal. Python standard library only; synthetic data only.
 
@@ -82,6 +82,8 @@ first when the current one holds more than 900 events.
 | `demo.py attack key-scrape` | `key-reporting`, from an unfamiliar address, reads every folder it never reads |
 | `demo.py attack double-exfil` | `share-helper` and `doc-export` both upload to the partner |
 | `demo.py attack mass-overwrite` | `key-ben`, from an unfamiliar address, overwrites and deletes documents |
+| `demo.py attack tainted-upload` | `key-cyd` uploads a script named like a report to `shared`, and `key-ben` opens it (1.1.0) |
+| `demo.py attack path-probe` | One client asks for 24 paths the portal doesn't serve (1.1.0) |
 | `demo.py routine` | One round of ordinary work, logged as events |
 | `demo.py traffic on` / `off` | Start or stop the ambient traffic |
 | `demo.py console` | Print this boot's console link (it carries the console's own token) |
@@ -131,7 +133,7 @@ the opt-in for the agent's read-only view of their Docker runtime.
 
 ## More documentation
 
-- [contract/README.md](contract/README.md): the portal's contract 1.0.0
+- [contract/README.md](contract/README.md): the portal's contract 1.1.0
 - [CHANGELOG.md](CHANGELOG.md)
 - The agent contract and `contract_kit`: the
   [agent repository](https://github.com/andrewhe6/bounded-response-agent)'s

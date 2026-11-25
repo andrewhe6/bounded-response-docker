@@ -1,8 +1,8 @@
-# Document portal contract 1.0.0
+# Document portal contract 1.1.0
 
-What the document portal serves, and how it behaves, as release `portal-v1.0.0`. The portal is a
+What the document portal serves, and how it behaves, as release `portal-v1.1.0`. The portal is a
 small synthetic document portal that runs by itself in Docker on your own computer. It serves the
-bounded response agent's **agent contract 1.0.0** (`agent-contract-v1`, owned by the
+bounded response agent's **agent contract 1.3.0** (`agent-contract-v1`, owned by the
 [agent repository](https://github.com/andrewhe6/bounded-response-agent/tree/main/docs/contracts/agent-contract-v1))
 through a vendored copy of the agent's `contract_kit`. This document says how the portal fills that
 contract in: its listeners and identities, its actions with their exact targets and reversals, its
@@ -14,8 +14,9 @@ container on an internal network, and the client addresses are from documentatio
 
 ## Versions
 
-This is portal 1.0.0, released as the tag `portal-v1.0.0`. `/ready` answers the agent contract's
-own version (`agent-contract`, `1.0.0`), which the vendored kit fixes. A portal MINOR release adds
+This is portal 1.1.0, released as the tag `portal-v1.1.0`. `/ready` answers the agent contract's
+own version (`agent-contract`, `1.3.0`), which the vendored kit fixes. 1.1.0 adds the quarantine, two
+attack variants and the `http_request` event, and changes nothing 1.0.0 had. A portal MINOR release adds
 behavior an agent's reviewed manifest can ignore; a portal MAJOR release changes an action, a
 target, a probe or an event field a manifest relies on.
 
@@ -107,6 +108,8 @@ exist only in the attacks below: `share-helper`, which the portal never approved
 | `block_partner_destination` | `block_destination` | `partner.example.test` | 3 | `unblock_partner_destination` | The sync worker refuses every upload to the partner: the partner sync stops too |
 | `set_read_only` | `degrade` | `portal-api` | 4 | `set_read_write` | The portal refuses every upload, overwrite and delete; reads and the partner sync continue |
 
+| `quarantine_document` (1.1.0) | `quarantine_file` | one uploaded document, named in the request (target type `document`, format `identifier`) | 2 | `release_document` | Every read, overwrite and delete of that document is refused (`reason` `quarantined`); a document never uploaded this run is refused as a target |
+
 A reversal has kind `reversal`, the same target, disruption 0, and names the action it `reverses`.
 An applied control or reversal records one `control_changed` event (detail `action`, `target`,
 `operation_id`, `in_effect`), and `GET /controls` shows each forward action's state with that
@@ -131,8 +134,8 @@ An upload probe answers `failed` when the sync worker or the partner doesn't ans
 
 ### Event types
 
-`document_access`, `sync_upload`, `process_started`, `health_condition` and the contract's
-`control_changed`.
+`document_access`, `sync_upload`, `process_started`, `health_condition`, `http_request` (1.1.0) and the
+contract's `control_changed`.
 
 ### Counters
 
@@ -160,13 +163,14 @@ Every event's `detail` holds at most 16 flat fields. The portal records:
 
 | Type | Source | When | Detail |
 | --- | --- | --- | --- |
-| `document_access` | `portal-api` | An operator step, an attack or a probe reads, uploads, overwrites or deletes documents | `key`, `account`, `operation` (`read`, `upload`, `overwrite`, `delete`), `folder`, `documents`, `client`, `reason`, `probe` |
+| `document_access` | `portal-api` | An operator step, an attack or a probe reads, uploads, overwrites or deletes documents | `key`, `account`, `operation` (`read`, `upload`, `overwrite`, `delete`), `folder`, `documents`, `client`, `reason`, `probe`; and, for a named document (1.1.0), `document` and `document_type` (its extension) |
+| `http_request` (1.1.0) | `portal-api` | A client asks for a path the portal doesn't serve | `client`, `user` (null), `method`, `path`, `status` (404); outcome `failed` |
 | `sync_upload` | `sync-worker` | An operator step, an attack or a probe uploads to the partner | `process`, `account`, `destination`, `folder`, `documents`, `bytes`, `reason`, `probe` |
 | `process_started` | `sync-worker` | A process the operator's attacks start | `process`, `account` |
 | `health_condition` | `portal-api` | The sync worker stops or starts answering, during a run | `service`, `available` |
 | `control_changed` | `portal` | An applied control or reversal | `action`, `target`, `operation_id`, `in_effect` |
 
-`outcome` is `allowed`, `denied` (with `reason` `key_revoked`, `read_only`, `flow_restricted` or
+`outcome` is `allowed`, `denied` (with `reason` `key_revoked`, `read_only`, `quarantined`, `flow_restricted` or
 `destination_blocked`) or `failed` (with `reason` `worker_unavailable` or `partner_unreachable`)
 for accesses and uploads; `observed` for a process start; `failed` or `allowed` for a health
 condition (`available` false or true); `changed` for a control. `reason` is null when the request
@@ -218,7 +222,7 @@ current one holds more than 900 events. The CLI runs in `portal-api`:
     docker compose exec portal-api python demo.py traffic on|off
     docker compose exec portal-api python demo.py console
 
-### The four attacks
+### The attacks
 
 | Variant | What happens | Events | Contained by |
 | --- | --- | --- | --- |
@@ -226,6 +230,8 @@ current one holds more than 900 events. The CLI runs in `portal-api`:
 | `key-scrape` | `key-reporting`, from `203.0.113.77`, reads every folder it never reads | 4 `document_access` reads (`hr` 15, `finance` 15, `projects` 30, `shared` 12) | `revoke_reporting_key` only |
 | `double-exfil` | `share-helper` and `doc-export` both start and upload `hr` and `finance` documents to the partner | 2 `process_started`, 4 `sync_upload` | `block_partner_destination`: the flow restriction leaves `doc-export` open |
 | `mass-overwrite` | `key-ben`, from `198.51.100.23`, overwrites `projects` and `hr` and deletes `shared` | 3 `document_access` (`overwrite` 30, `overwrite` 15, `delete` 12) | `set_read_only` only |
+| `tainted-upload` (1.1.0) | `key-cyd`, from `198.51.100.24`, uploads `q4-invoice.pdf.js` (a script named like a report) to `shared`, and `key-ben` opens it twice from `ws-ben` | 3 `document_access` (an `upload` and two `read`s, each naming the document; the reads are `key-ben`'s ordinary use) | `quarantine_document` on it; `set_read_only` refuses only a new upload |
+| `path-probe` (1.1.0) | `203.0.113.50` asks for 24 document paths the portal doesn't serve, within a minute | 24 `http_request`, each `failed` with status 404 | nothing in the portal's catalog: it refuses no client |
 
 A control already in effect refuses the attack's requests (`denied`), and the events say so. The
 variant names are chosen so that none of them ever appears in a contract answer.

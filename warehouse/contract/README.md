@@ -1,6 +1,10 @@
 # Warehouse lab API, version 3
 
-**Status: version 3.2.0, 2026-11-19, a MINOR release.** It adds a scoped identity for the bounded
+**Status: version 3.3.0, 2026-11-24, a MINOR release.** It adds one step activity, `masquerade`: a process
+named like the approved `inventory-reconciler`, running as `svc-warehouse-helper`, uploads twice on the
+reconciler's approved flow (see the step activities table below). Nothing else changes.
+
+**Version 3.2.0, 2026-11-19, a MINOR release.** It adds a scoped identity for the bounded
 response agent's contract adapter, which reaches `POST /control` and three verification steps and
 nothing else, and the adapter itself, an optional service that serves the agent's own contract 1.0.0
 over this API. See [What changed in 3.2.0](#what-changed-in-320).
@@ -475,6 +479,7 @@ version 2. Then:
 | `drop` (3.0.0) | `warehouse-helper` starts | One request to `drop.example.test` |
 | `compromise` (3.0.0) | `warehouse-helper`, `archive-sync` (with its bulk export) and `update-agent` (unknown approval, `svc-update`) start | Three: `warehouse-helper` to the archive and to the drop site, then `archive-sync` to the archive |
 | `siphon` (3.1.0) | `inventory-reconciler` starts (approved, `svc-reconciler`), as in `reconcile`, with no inventory query | Six archive requests on its approved flow, 1,048,576 modeled bytes each |
+| `masquerade` (3.3.0) | `inventory-reconciler` starts (approved) as `svc-warehouse-helper`, the helper's account; with the account disabled it never starts (a `control_denial`) | Two archive requests on the reconciler's approved flow, 262,144 modeled bytes each |
 
 The response is `{"run_id", "orders_accepted": 0–2, "requests": [outcome, ...], "event_sequence":
 {"after": n, "last": m}}` (`#/$defs/step_response`), with one outcome per request in the order

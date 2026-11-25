@@ -10,8 +10,8 @@ repository and uses each app only through its contract and configuration.
 | Folder | App | Status | Release tags |
 | --- | --- | --- | --- |
 | [warehouse/](warehouse/README.md) | A warehouse order workflow that runs by itself: seven services, ambient business traffic, attacks to trigger and an operator console. The lab the agent works against | Ready to use | `warehouse-v*` |
-| [portal/](portal/README.md) | A document portal that runs by itself: three services, API keys, a partner sync, ambient traffic, four attacks and an operator console. It serves the agent's own contract, so the agent connects to it from a reviewed manifest with no code of its own | Ready to use | `portal-v*` |
-| [signin/](signin/README.md) | A demo sign-in app with synthetic accounts: standard sign-in events, a temporary rate limit it lifts itself and an account disable, served natively over the agent contract 1.2.0 | Ready to use | `signin-v*` |
+| [portal/](portal/README.md) | A document portal that runs by itself: three services, API keys, a partner sync, ambient traffic, six attacks, a document quarantine and an operator console. It serves the agent's own contract, so the agent connects to it from a reviewed manifest with no code of its own | Ready to use | `portal-v*` |
+| [signin/](signin/README.md) | A demo sign-in app with synthetic accounts and sessions: standard sign-in events, a temporary rate limit and a client block it lifts itself, ending one account's sessions, a password reset and an account disable, served natively over the agent contract 1.3.0 | Ready to use | `signin-v*` |
 | [authlog/](authlog/README.md) | A synthetic SSH host's authentication log on its standard output, with no control: the agent's second event source, observed only through its generated adapter | Ready to use | `authlog-v*` |
 | [orders/](orders/README.md) | An order platform with a database, workers and a partner integration (stretch) | Skeleton only: PostgreSQL and a stub API | `orders-v*` |
 
