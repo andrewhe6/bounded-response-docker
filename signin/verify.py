@@ -65,10 +65,18 @@ def operation() -> str:
     return "OP-" + secrets.token_hex(6).upper()
 
 
+class Web:
+    """The app's own web side, as a person uses it: a sign-in with its session, a session's use, a new password."""
+
+    def __init__(self, attempt: Callable[[str, str, str], tuple[str, str | None]], use: Callable[[str, str], str],
+                 change: Callable[[str, str, str, str], str]) -> None:
+        self.attempt, self.use, self.change = attempt, use, change
+
+
 def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callable[[float], None],
-           duration: int) -> None:
+           duration: int, web: Web | None = None) -> None:
     status, ready = client.get("/ready")
-    check("ready answers contract 1.2.0 for signin", status == 200 and ready.get("contract_version") == "1.2.0"
+    check("ready answers contract 1.3.0 for signin", status == 200 and ready.get("contract_version") == "1.3.0"
           and ready.get("system") == "signin", str(ready)[:200])
     for path, schema in (("/capabilities", "capabilities"), ("/health", "health"), ("/controls", "controls"),
                          ("/metrics", "metrics"), ("/events?after=0&limit=100", "events")):
@@ -80,14 +88,23 @@ def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callab
             valid = False
         check(f"{path.split('?')[0]} matches its schema", valid, str(answer)[:200])
     actions = {item["name"]: item for item in client.get("/capabilities")[1]["actions"]}
-    check("two targeted actions with their formats",
+    check("five targeted actions with their formats and kinds (1.1.0: contract 1.3.0's kinds)",
           actions.get("rate_limit_logins", {}).get("target_format") == "ip_address"
           and actions["rate_limit_logins"].get("max_duration_seconds") == 3600
-          and actions.get("disable_account", {}).get("target_format") == "identifier")
+          and actions.get("disable_account", {}).get("target_format") == "identifier"
+          and [actions.get(name, {}).get("kind") for name in ("block_client", "end_sessions", "reset_credential")]
+          == ["block_client", "end_sessions", "reset_credential"]
+          and actions["block_client"].get("max_duration_seconds") == 3600
+          and actions["end_sessions"].get("max_duration_seconds") == 900
+          and actions["reset_credential"].get("max_duration_seconds") is None
+          and all(actions[name].get("reversal") for name in ("block_client", "end_sessions", "reset_credential")),
+          str({name: item.get("kind") for name, item in actions.items()})[:300])
     check("each declares the targets it always refuses (contract 1.2.0)",
           actions.get("rate_limit_logins", {}).get("protected_targets") == ["127.0.0.1", "::1"]
-          and actions.get("disable_account", {}).get("protected_targets") == ["admin"],
-          str({name: item.get("protected_targets") for name, item in actions.items()})[:200])
+          and actions.get("block_client", {}).get("protected_targets") == ["127.0.0.1", "::1"]
+          and all(actions.get(name, {}).get("protected_targets") == ["admin"]
+                  for name in ("disable_account", "end_sessions", "reset_credential")),
+          str({name: item.get("protected_targets") for name, item in actions.items()})[:300])
     client_address = f"198.51.100.{secrets.randbelow(5) + 2}"
     for _ in range(3):
         sign_in("dana", "wrong-password", client_address)
@@ -133,6 +150,7 @@ def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callab
                                                                "run_id": run_id})
     check("and enabled again", status == 200 and enabled.get("in_effect") is False
           and sign_in("carol", "carol-pass", "198.51.100.26") == "allowed")
+    verify_new_kinds(client, sign_in, wait, duration, web, run_id)
     check("a read token is refused on a control route" if client.read_token else "controls need the control token",
           client.call("POST", "/controls/enable_account",
                       {"Authorization": f"Bearer {client.read_token}"} if client.read_token else {},
@@ -140,10 +158,80 @@ def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callab
           in (401, 403))
 
 
+def verify_new_kinds(client: Client, sign_in: Callable[[str, str, str], str], wait: Callable[[float], None],
+                     duration: int, web: Web | None, run_id: str) -> None:
+    """1.1.0: refuse one client, end one account's sessions, make one account set a new password."""
+    for name, target in (("block_client", "::1"), ("end_sessions", "admin"), ("reset_credential", "admin")):
+        body = {"operation_id": operation(), "target": target, "run_id": run_id,
+                **({"duration_seconds": duration} if name != "reset_credential" else {})}
+        refused = client.post(f"/controls/{name}", body)
+        check(f"{name} never takes {target}", refused[0] == 422 and refused[1].get("error") == "invalid_target")
+    blocked = f"198.51.100.{secrets.randbelow(5) + 10}"
+    block_id = operation()
+    status, applied = client.post("/controls/block_client", {"operation_id": block_id, "target": blocked,
+                                                             "run_id": run_id, "duration_seconds": duration})
+    check("a client is refused for a while", status == 200 and applied.get("status") == "applied"
+          and applied.get("expires_at") and sign_in("bob", "bob-pass", blocked) == "denied"
+          and sign_in("bob", "bob-pass", "198.51.100.27") == "allowed", str(applied)[:200])
+    status, lifted = client.post("/controls/unblock_client", {"operation_id": operation(), "target": blocked,
+                                                              "run_id": run_id})
+    check("and accepted again", status == 200 and lifted.get("in_effect") is False
+          and sign_in("bob", "bob-pass", blocked) == "allowed")
+    if web is not None:
+        outcome, session = web.attempt("alice", "alice-pass", "198.51.100.28")
+        check("a sign-in that works opens a session", outcome == "allowed" and bool(session)
+              and web.use(session, "198.51.100.28") == "allowed")
+    status, ended = client.post("/controls/end_sessions", {"operation_id": operation(), "target": "alice",
+                                                           "run_id": run_id, "duration_seconds": duration})
+    check("an account's sessions end and its sign-ins wait", status == 200 and ended.get("status") == "applied"
+          and sign_in("alice", "alice-pass", "198.51.100.28") == "denied"
+          and (web is None or web.use(session, "198.51.100.28") == "denied"), str(ended)[:200])
+    wait(duration + 1.5)
+    sign_in("bob", "bob-pass", "198.51.100.27")  # any request lets the kit sweep too
+    check("the hold ends by itself", sign_in("alice", "alice-pass", "198.51.100.28") == "allowed")
+    reset_id = operation()
+    status, reset = client.post("/controls/reset_credential", {"operation_id": reset_id, "target": "dana",
+                                                               "run_id": run_id})
+    check("an account must set a new password first", status == 200 and reset.get("status") == "applied"
+          and reset.get("expires_at") is None and sign_in("dana", "dana-pass", "198.51.100.29") == "denied",
+          str(reset)[:200])
+    status, cancelled = client.post("/controls/cancel_reset", {"operation_id": operation(), "target": "dana",
+                                                               "run_id": run_id})
+    check("and the reset can be lifted", status == 200 and cancelled.get("in_effect") is False
+          and sign_in("dana", "dana-pass", "198.51.100.29") == "allowed")
+    if web is None:
+        return
+    client.post("/controls/reset_credential", {"operation_id": operation(), "target": "dana", "run_id": run_id})
+    changed = web.change("dana", "dana-pass", "dana-new-pass-1", "198.51.100.29")
+    held = client.get("/controls")[1]["controls"]["reset_credential"]
+    events = client.get("/events?after=0&limit=1")[1]
+    latest = client.get(f"/events?after={max(0, events['latest_sequence'] - 4)}&limit=100")[1]["events"]
+    ended_events = [event for event in latest if event["event_type"] == "control_changed"
+                    and event["detail"].get("reason") == "password_changed"]
+    check("a new password ends the reset, as the app's own act, and says so",
+          changed == "allowed" and not any(item["target"] == "dana" and item["in_effect"] for item in held["targets"])
+          and len(ended_events) == 1 and ended_events[0]["detail"]["in_effect"] is False
+          and sign_in("dana", "dana-new-pass-1", "198.51.100.29") == "allowed", str(latest)[:300])
+
+
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+def web_side(port: int) -> Web:
+    def attempt(user: str, password: str, client: str) -> tuple[str, str | None]:
+        answer = signin._post("/login", {"user": user, "password": password}, client, port=port)[1]
+        return answer["outcome"], answer.get("session")
+
+    def use(session: str, client: str) -> str:
+        return signin._post("/session", {"session": session}, client, port=port)[1]["outcome"]
+
+    def change(user: str, old: str, new: str, client: str) -> str:
+        return signin._post("/password", {"user": user, "password": old, "new_password": new}, client, port=port)[1][
+            "outcome"]
+    return Web(attempt, use, change)
 
 
 def main() -> int:
@@ -160,7 +248,8 @@ def main() -> int:
         def wait(seconds: float) -> None:
             now[0] += timedelta(seconds=seconds)
             app.contract.sweep()
-        verify(Client(app.contract.handle, read, control), app.sign_in, wait, duration=60)
+        verify(Client(app.contract.handle, read, control), app.sign_in, wait, duration=60,
+               web=Web(app.attempt, app.use_session, app.change_password))
     elif args.local:
         app = signin.SignInApp(read_token=read, control_token=control)
         contract_port, web_port = free_port(), free_port()
@@ -168,14 +257,15 @@ def main() -> int:
 
         def web_sign_in(user: str, password: str, client: str) -> str:
             return signin._post("/login", {"user": user, "password": password}, client, port=web_port)[1]["outcome"]
-        verify(Client(http(f"http://127.0.0.1:{contract_port}"), read, control), web_sign_in, time.sleep, duration=2)
+        verify(Client(http(f"http://127.0.0.1:{contract_port}"), read, control), web_sign_in, time.sleep, duration=2,
+               web=web_side(web_port))
     else:
         read_token, control_token = signin._token("agent_read_token"), signin._token("agent_control_token")
 
         def web_sign_in(user: str, password: str, client: str) -> str:
             return signin._post("/login", {"user": user, "password": password}, client)[1]["outcome"]
         verify(Client(http(f"http://127.0.0.1:{signin.CONTRACT_PORT}"), read_token, control_token), web_sign_in,
-               time.sleep, duration=2)
+               time.sleep, duration=2, web=web_side(signin.WEB_PORT))
     print(f"{'FAILED: ' + ', '.join(FAILURES) if FAILURES else 'All checks passed.'}", flush=True)
     return 1 if FAILURES else 0
 

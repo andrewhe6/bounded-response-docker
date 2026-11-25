@@ -17,7 +17,7 @@ from typing import Any
 from contract_kit.validate import check_schema, validate
 
 CONTRACT = "agent-contract"
-CONTRACT_VERSION = "1.2.0"
+CONTRACT_VERSION = "1.3.0"
 SCHEMAS = Path(__file__).resolve().parent / "schemas"
 ROUTES = ("ready", "capabilities", "events", "health", "controls", "metrics", "operation",
           "control-request", "control-result", "probe-request", "probe-result", "error")
