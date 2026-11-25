@@ -475,7 +475,7 @@ class Range:
         roll = rng.random()
         if roll < 0.18:
             at_home = rng.random() < 0.3
-            return self.login(person, HOME[person] if at_home else ADDRESS[host], ok=rng.random() > 0.08,
+            return self.login(person, HOME[person] if at_home else ADDRESS[host], ok=rng.random() > 0.03,
                               service="vpn" if at_home else "web")
         if roll < 0.36:
             if rng.random() < 0.04:  # now and then a page that doesn't exist
