@@ -3,7 +3,7 @@
 Releases are tagged `portal-vMAJOR.MINOR.PATCH`. A change to an action, a target, a probe or an event
 field an agent's reviewed manifest relies on bumps MAJOR ([contract/](contract/README.md)).
 
-## portal-v1.1.0 (unreleased)
+## portal-v1.1.0 (2026-11-25)
 
 A MINOR release for the agent's section T (decisions D50-D52). Every 1.0.0 action, target, probe and event
 field is unchanged: an agent's 1.0.0 manifest can ignore all of it.

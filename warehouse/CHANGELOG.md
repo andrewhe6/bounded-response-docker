@@ -3,7 +3,7 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
-## warehouse-v3.3.0 (unreleased)
+## warehouse-v3.3.0 (2026-11-25)
 
 API version 3.3.0, a MINOR release for the agent's section T (T5): one more step activity, modeled on a
 technique the agent's coverage saw poorly (ATT&CK T1036.005, a borrowed name). Every existing route, key

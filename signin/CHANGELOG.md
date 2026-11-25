@@ -1,6 +1,6 @@
 # Changelog
 
-## signin-v1.1.0 (unreleased)
+## signin-v1.1.0 (2026-11-25)
 
 A MINOR release for the agent's section T (decision D52): agent contract 1.3.0 through the vendored
 `contract_kit`, and three more controls. Every 1.0.0 route, control, event and status is unchanged.
