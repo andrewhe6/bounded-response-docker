@@ -46,7 +46,7 @@ Leave the lab running and follow the Quick start in the
 agent reads the evidence API on port 8765 and applies an approved control
 inside the `orders` container. Notes for agent developers are in the agent
 repository's
-[docs/warehouse-integration.md](https://github.com/andrewhe6/bounded-response-agent/blob/main/docs/warehouse-integration.md).
+[docs/systems/warehouse.md](https://github.com/andrewhe6/bounded-response-agent/blob/main/docs/systems/warehouse.md).
 
 **Contract version.** This lab implements API version 3.2.0
 (`warehouse-v3.2.0`): seven services, a run at boot, ambient business traffic
