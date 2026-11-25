@@ -1,0 +1,39 @@
+name: range-demo
+services:
+  range:
+    build: .
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 192m
+    cpus: 0.5
+    labels:
+      # Decision D21's opt-in: the bounded response agent may read this project's Docker runtime
+      # (fixed ps, inspect and stats reads on this computer's engine). Never a control.
+      bounded-response.agent: "read"
+      # How the agent attaches (its plan's Q18d): the agent contract, on this loopback port. A label
+      # never lets the agent act; a person's review does.
+      bounded-response.attach: "contract:8785"
+    environment:
+      # Ordinary work: on unless RANGE_TRAFFIC=off, one activity every RANGE_TRAFFIC_INTERVAL seconds (1-60).
+      RANGE_TRAFFIC: ${RANGE_TRAFFIC:-on}
+      RANGE_TRAFFIC_INTERVAL: ${RANGE_TRAFFIC_INTERVAL:-4}
+      # The host ports, which the contract's and the console's Host checks expect.
+      RANGE_CONTRACT_PUBLIC_PORT: "8785"
+      RANGE_CONSOLE_PUBLIC_PORT: ${RANGE_CONSOLE_PORT:-8787}
+    volumes: [state:/state]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/favicon.ico', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 5s
+    # The agent contract (reads and controls on one listener) and the lab operator's console, on loopback
+    # only. The agent's identities arrive as the Compose secrets agent_read_token and agent_control_token
+    # (bounded-agent attach writes compose.identities.yaml); without them, reads stay open on loopback and
+    # no control can run.
+    ports: ["127.0.0.1:8785:8000", "127.0.0.1:${RANGE_CONSOLE_PORT:-8787}:8002"]
+volumes:
+  state:

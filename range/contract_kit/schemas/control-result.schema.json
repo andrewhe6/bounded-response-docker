@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-contract-v1/control-result.schema.json",
+  "title": "POST /controls/{action} answer",
+  "description": "What the control did. The same operation ID returns the same answer, with no second effect.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operation_id",
+    "action",
+    "target",
+    "run_id",
+    "status",
+    "reason",
+    "control_event_id",
+    "in_effect"
+  ],
+  "properties": {
+    "operation_id": {
+      "$ref": "#/$defs/operation_id"
+    },
+    "action": {
+      "$ref": "#/$defs/name"
+    },
+    "target": {
+      "$ref": "#/$defs/text"
+    },
+    "run_id": {
+      "$ref": "#/$defs/run_id"
+    },
+    "status": {
+      "enum": [
+        "applied",
+        "already_in_effect",
+        "refused"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^[a-z][a-z_]{0,39}$"
+    },
+    "control_event_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z][a-z0-9]{1,7}-[0-9]{6,12}$"
+    },
+    "in_effect": {
+      "type": "boolean"
+    },
+    "parameters": {
+      "type": "object",
+      "maxProperties": 4,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,39}$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    },
+    "expires_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|\\+00:00)$"
+    }
+  },
+  "$defs": {
+    "operation_id": {
+      "type": "string",
+      "pattern": "^OP-[0-9A-F]{12}$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{5,63}$"
+    }
+  }
+}
