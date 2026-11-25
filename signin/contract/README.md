@@ -8,7 +8,7 @@ under the control identity.
 - System `signin`, event prefix `sgn`, business unit `sign_ins`, one business function `sign-in`.
 - Events: `login` (the contract's standard event: `user`, `address`, `method`, and a `reason` when
   refused: `bad_credentials`, `disabled`, `limited`, and since 1.1.0 `blocked`, `held` or
-  `reset_required`), `password_change` (1.1.0: `user`, `address`; allowed or denied) and `control_changed`.
+  `reset_required`), `credential_change` (1.1.0: `user`, `address`; allowed or denied) and `control_changed`.
 - Counters: `logins` by `outcome`.
 - Controls, each with a target the request names:
   - `rate_limit_logins` (kind `rate_limit`): target type `client`, format `ip_address`; parameter
@@ -25,6 +25,6 @@ under the control identity.
     `admin`.
   - `reset_credential` (kind `reset_credential`, 1.1.0): target type `account`; the account's current
     password is refused until a new one is set (`POST /password`), when the app ends the control itself
-    with a `control_changed` event whose reason is `password_changed`. Reversal `cancel_reset`. Never
+    with a `control_changed` event whose reason is `credentials_changed`. Reversal `cancel_reset`. Never
     `admin`.
 - No probes: a control is verified by `/controls`, which lists each target an action holds.

@@ -2,7 +2,7 @@
 
 People sign in with a name and a password and get a session; every attempt is the agent contract's
 standard `login` event (contract 1.1.0), with the account tried and the client's address, and a change of
-password is a `password_change` event. The app serves the agent contract 1.3.0 natively through its
+password is a `credential_change` event. The app serves the agent contract 1.3.0 natively through its
 vendored `contract_kit`, with five operations whose target the request names, each declaring the targets
 it always refuses (`protected_targets`, 1.2.0):
 
@@ -103,7 +103,7 @@ class SignInApp:
             business_unit="sign_ins", health=self.health,
             # Without a provisioned control identity the app makes one nobody else knows: no control runs.
             control_token=control_token or secrets.token_urlsafe(32), read_token=read_token,
-            event_types=["login", "password_change"], functions=[{"id": "sign-in", "label": "Signing in"}],
+            event_types=["login", "credential_change"], functions=[{"id": "sign-in", "label": "Signing in"}],
             counters=[{"series": "logins", "labels": ["outcome"], "unit": "attempts"}], clock=self.clock)
         self.contract.add_action(TargetedAction(
             name="rate_limit_logins", kind="rate_limit", target_type="client", target_format="ip_address",
@@ -138,10 +138,10 @@ class SignInApp:
         self.contract.add_action(TargetedAction(
             name="reset_credential", kind="reset_credential", target_type="account", target_format="identifier",
             target_description="one demo account, named in the request",
-            description="The account must set a new password before it signs in again.", disruption=3,
+            description="The account must set new credentials before it signs in again.", disruption=3,
             switch=self._reset, state=lambda account: account in self.reset_required,
             eligible=lambda account: account in ACCOUNTS and account != ADMIN, protected_targets=(ADMIN,),
-            reversal="cancel_reset", reversal_description="Accept the account's current password again."))
+            reversal="cancel_reset", reversal_description="Accept the account's current credentials again."))
         self.contract.new_run()
 
     # ----- the controls -----
@@ -226,17 +226,17 @@ class SignInApp:
 
     def change_password(self, user: str, old: str, new: str, client: str) -> str:
         """A person sets a new password with the current one: `allowed` or `denied`, recorded as a
-        `password_change` event. A reset in effect for the account ends then, as the app's own act."""
+        `credential_change` event. A reset in effect for the account ends then, as the app's own act."""
         with self.lock:
             self.contract.sweep()
             ok = (client not in self.blocked and user in self.passwords and user not in self.disabled
                   and self.passwords[user] == old and 8 <= len(new) <= 80 and new != old)
-            self.contract.record("password_change", "web", "allowed" if ok else "denied",
+            self.contract.record("credential_change", "web", "allowed" if ok else "denied",
                                  user=user[:40] if user in self.passwords else None, address=client)
             if ok:
                 self.passwords[user] = new
                 if user in self.reset_required:
-                    self.contract.end("reset_credential", user, "password_changed")
+                    self.contract.end("reset_credential", user, "credentials_changed")
             return "allowed" if ok else "denied"
 
     def routine(self, rng: random.Random) -> str:

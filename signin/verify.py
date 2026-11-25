@@ -207,7 +207,7 @@ def verify_new_kinds(client: Client, sign_in: Callable[[str, str, str], str], wa
     events = client.get("/events?after=0&limit=1")[1]
     latest = client.get(f"/events?after={max(0, events['latest_sequence'] - 4)}&limit=100")[1]["events"]
     ended_events = [event for event in latest if event["event_type"] == "control_changed"
-                    and event["detail"].get("reason") == "password_changed"]
+                    and event["detail"].get("reason") == "credentials_changed"]
     check("a new password ends the reset, as the app's own act, and says so",
           changed == "allowed" and not any(item["target"] == "dana" and item["in_effect"] for item in held["targets"])
           and len(ended_events) == 1 and ended_events[0]["detail"]["in_effect"] is False
