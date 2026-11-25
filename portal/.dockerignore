@@ -1,0 +1,10 @@
+*
+!net.py
+!portal.py
+!worker.py
+!console.py
+!console.html
+!demo.py
+!verify.py
+!contract_kit
+**/__pycache__

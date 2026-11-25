@@ -250,5 +250,12 @@
       "error": "Run is stale or reset is incomplete",
       "code": "run_stale"
     }
+  },
+  "adapter_forbidden": {
+    "status": 403,
+    "body": {
+      "error": "Forbidden for the adapter identity",
+      "code": "forbidden"
+    }
   }
 }

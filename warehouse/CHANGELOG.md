@@ -3,6 +3,29 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v3.2.0
+
+API version 3.2.0, a MINOR release: a scoped identity and an optional service; every existing route,
+key set, event variant, status and message is unchanged, and the lab's own token reaches every route
+it did. `/ready` reports `"contract_version": "3.2.0"`.
+
+- **Added** the **scoped adapter identity**: with `ADAPTER_TOKEN_PATH` set (Compose sets it), the
+  coordinator writes a second token at boot into the `adapter-identity` volume, which only it and the
+  adapter mount. It reaches `POST /control` and the `helper`, `reconcile` and `orders` steps; any other
+  control or operator route answers `403 "Forbidden for the adapter identity"` (code `forbidden`,
+  added to the error schema) and changes nothing.
+- **Added** the **agent-contract adapter**, `adapter/`, behind the `agent-contract` profile: built from
+  the bounded response agent's adapter template with its own vendored `contract_kit` (SOURCE.json), it
+  serves the agent's contract 1.0.0 over this API on `127.0.0.1:8769` (or `WAREHOUSE_ADAPTER_PORT`).
+  Events keep their IDs, `workstation_id` moves into `detail.host`, control events name their operation
+  ID, controls already in effect aren't resent, operations are journaled in the adapter's volume and a
+  lost answer is settled from the lab's events, never resent. The agent's control identity stays in the
+  adapter's container, reached through `contract-control`.
+- **Added** `verify.py` groups for both: the identity's reach, and the adapter's reads in every mode and
+  its controls, probes, journal and lost answers with `--local` and `--in-process`.
+- **Changed** the image: `/adapter-identity` belongs to the lab's user, so the new volume does too.
+- **Recaptured** `ready.json`; `errors.json` gains `adapter_forbidden`.
+
 ## warehouse-v3.1.0 (2026-11-18)
 
 API version 3.1.0, a MINOR release: a new read route and a new step activity; every existing route,

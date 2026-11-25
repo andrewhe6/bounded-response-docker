@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-contract-v1/health.schema.json",
+  "title": "GET /health",
+  "description": "Whether the mission requirement is met, each service's availability, the business count and the telemetry's own health.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "deployment_id",
+    "run_id",
+    "healthy",
+    "mission",
+    "services",
+    "business",
+    "telemetry"
+  ],
+  "properties": {
+    "deployment_id": {
+      "$ref": "#/$defs/deployment_id"
+    },
+    "run_id": {
+      "$ref": "#/$defs/run_id"
+    },
+    "healthy": {
+      "type": "boolean"
+    },
+    "mission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirement",
+        "met"
+      ],
+      "properties": {
+        "requirement": {
+          "$ref": "#/$defs/text"
+        },
+        "met": {
+          "type": "boolean"
+        }
+      }
+    },
+    "services": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,39}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "available"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "business": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "unit"
+      ],
+      "properties": {
+        "count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "unit": {
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "healthy",
+        "retained_events",
+        "dropped_events"
+      ],
+      "properties": {
+        "healthy": {
+          "type": "boolean"
+        },
+        "retained_events": {
+          "$ref": "#/$defs/count"
+        },
+        "dropped_events": {
+          "$ref": "#/$defs/count"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "deployment_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{3,63}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{5,63}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000000
+    }
+  }
+}

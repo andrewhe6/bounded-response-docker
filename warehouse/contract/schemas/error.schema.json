@@ -24,6 +24,8 @@
     {"$ref": "#/$defs/local",
      "properties": {"code": {"const": "unauthorized"}, "error": {"const": "Unauthorized"}}},
     {"$ref": "#/$defs/local",
+     "properties": {"code": {"const": "forbidden"}, "error": {"const": "Forbidden for the adapter identity"}}},
+    {"$ref": "#/$defs/local",
      "properties": {"code": {"const": "not_found"},
                     "error": {"enum": ["Unknown read route", "No read routes on control listener",
                                        "Unknown control route", "Unknown route",
@@ -57,7 +59,7 @@
   ],
   "$defs": {
     "code": {
-      "enum": ["invalid_request", "malformed_request", "unauthorized", "not_found",
+      "enum": ["invalid_request", "malformed_request", "unauthorized", "forbidden", "not_found",
                "unsupported_action", "target_out_of_scope", "run_stale", "run_changed",
                "step_budget_exhausted", "conflict", "peer_run_changed", "peer_rejected",
                "peer_unavailable", "unavailable"]

@@ -1,0 +1,79 @@
+{
+  "deployment_id": "portal-4356a174",
+  "run_id": "de583b88c9d4b7580f34f96e",
+  "series": [
+    {
+      "name": "documents_read",
+      "labels": {
+        "key": "key-ana",
+        "outcome": "allowed"
+      },
+      "value": 16
+    },
+    {
+      "name": "documents_read",
+      "labels": {
+        "key": "key-ben",
+        "outcome": "allowed"
+      },
+      "value": 8
+    },
+    {
+      "name": "documents_read",
+      "labels": {
+        "key": "key-reporting",
+        "outcome": "allowed"
+      },
+      "value": 3
+    },
+    {
+      "name": "documents_written",
+      "labels": {
+        "key": "key-ana",
+        "operation": "upload",
+        "outcome": "allowed"
+      },
+      "value": 2
+    },
+    {
+      "name": "documents_written",
+      "labels": {
+        "key": "key-cyd",
+        "operation": "upload",
+        "outcome": "allowed"
+      },
+      "value": 4
+    },
+    {
+      "name": "upload_bytes",
+      "labels": {
+        "destination": "partner.example.test",
+        "host": "sync-worker",
+        "outcome": "allowed",
+        "process": "partner-sync"
+      },
+      "value": 8192
+    },
+    {
+      "name": "upload_bytes",
+      "labels": {
+        "destination": "partner.example.test",
+        "host": "sync-worker",
+        "outcome": "allowed",
+        "process": "share-helper"
+      },
+      "value": 122880
+    },
+    {
+      "name": "upload_bytes",
+      "labels": {
+        "destination": "partner.example.test",
+        "host": "sync-worker",
+        "outcome": "denied",
+        "process": "share-helper"
+      },
+      "value": 0
+    }
+  ],
+  "truncated": false
+}

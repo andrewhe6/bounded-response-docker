@@ -8,3 +8,4 @@ secrets/
 
 # Temporary state from verify.py --in-process and --local; removed on exit.
 warehouse-demo-*/
+portal-demo-*/

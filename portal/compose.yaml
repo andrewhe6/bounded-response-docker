@@ -1,0 +1,78 @@
+name: portal-demo
+x-common: &common
+  build: .
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 64
+  mem_limit: 128m
+  cpus: 0.5
+  labels:
+    # Decision D21's opt-in: the bounded response agent may read this project's Docker runtime
+    # (fixed ps, inspect and stats reads on this computer's engine). Never a control.
+    bounded-response.agent: "read"
+services:
+  partner:
+    <<: *common
+    command: [python, worker.py, partner]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 5s
+    networks:
+      partner_net:
+        aliases: [partner.example.test]
+  sync-worker:
+    <<: *common
+    command: [python, worker.py, sync]
+    environment:
+      PARTNER_URL: http://partner.example.test:8000
+    volumes: [peer:/peer:ro]
+    networks: [office, partner_net]
+    depends_on:
+      partner: {condition: service_healthy}
+      # portal-api mounts the peer volume first, read-write, and writes the peer token there; its
+      # first run waits for this worker.
+      portal-api: {condition: service_started}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 5s
+  portal-api:
+    <<: *common
+    environment:
+      # Ambient traffic: on at boot unless PORTAL_TRAFFIC=off, one tick every
+      # PORTAL_TRAFFIC_INTERVAL seconds (1-60).
+      PORTAL_TRAFFIC: ${PORTAL_TRAFFIC:-on}
+      PORTAL_TRAFFIC_INTERVAL: ${PORTAL_TRAFFIC_INTERVAL:-3}
+      # The console's host port, which its Host and Origin checks expect.
+      PORTAL_CONSOLE_PUBLIC_PORT: ${PORTAL_CONSOLE_PORT:-8777}
+      WORKER_URL: http://sync-worker:8000
+      # contract-control's way to the control listener, and the control identity it holds.
+      CONTRACT_CONTROL_URL: http://127.0.0.1:8001
+      CONTRACT_CONTROL_TOKEN_FILE: /state/control-token
+    volumes: [state:/state, peer:/peer]
+    networks: [office, host_access]
+    healthcheck:
+      test: [CMD, python, demo.py, ready]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+      start_period: 5s
+    # The agent contract's reads and the operator console, each on loopback only. The control
+    # listener stays inside the container unless compose.identities.yaml publishes it.
+    ports: ["127.0.0.1:8775:8000", "127.0.0.1:${PORTAL_CONSOLE_PORT:-8777}:8002"]
+networks:
+  host_access: {}
+  office:
+    internal: true
+  partner_net:
+    internal: true
+volumes:
+  state:
+  peer:

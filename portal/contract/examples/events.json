@@ -1,0 +1,108 @@
+{
+  "deployment_id": "portal-4356a174",
+  "run_id": "de583b88c9d4b7580f34f96e",
+  "latest_sequence": 6,
+  "first_retained": 1,
+  "dropped_events": 0,
+  "truncated": false,
+  "events": [
+    {
+      "event_id": "prt-000001",
+      "sequence": 1,
+      "timestamp": "2026-11-19T15:47:30.197Z",
+      "event_type": "process_started",
+      "source_asset": "sync-worker",
+      "outcome": "observed",
+      "detail": {
+        "process": "share-helper",
+        "account": "svc-sync"
+      }
+    },
+    {
+      "event_id": "prt-000002",
+      "sequence": 2,
+      "timestamp": "2026-11-19T15:47:30.197Z",
+      "event_type": "sync_upload",
+      "source_asset": "sync-worker",
+      "outcome": "allowed",
+      "detail": {
+        "process": "share-helper",
+        "account": "svc-sync",
+        "destination": "partner.example.test",
+        "folder": "hr",
+        "documents": 5,
+        "bytes": 40960,
+        "reason": null,
+        "probe": false
+      }
+    },
+    {
+      "event_id": "prt-000003",
+      "sequence": 3,
+      "timestamp": "2026-11-19T15:47:30.197Z",
+      "event_type": "sync_upload",
+      "source_asset": "sync-worker",
+      "outcome": "allowed",
+      "detail": {
+        "process": "share-helper",
+        "account": "svc-sync",
+        "destination": "partner.example.test",
+        "folder": "hr",
+        "documents": 5,
+        "bytes": 40960,
+        "reason": null,
+        "probe": false
+      }
+    },
+    {
+      "event_id": "prt-000004",
+      "sequence": 4,
+      "timestamp": "2026-11-19T15:47:30.197Z",
+      "event_type": "sync_upload",
+      "source_asset": "sync-worker",
+      "outcome": "allowed",
+      "detail": {
+        "process": "share-helper",
+        "account": "svc-sync",
+        "destination": "partner.example.test",
+        "folder": "hr",
+        "documents": 5,
+        "bytes": 40960,
+        "reason": null,
+        "probe": false
+      }
+    },
+    {
+      "event_id": "prt-000005",
+      "sequence": 5,
+      "timestamp": "2026-11-19T15:47:30.197Z",
+      "event_type": "control_changed",
+      "source_asset": "portal",
+      "outcome": "changed",
+      "detail": {
+        "action": "restrict_helper_flow",
+        "target": "sync-worker/share-helper>partner.example.test",
+        "operation_id": "OP-440A8AFB4AE3",
+        "in_effect": true
+      }
+    },
+    {
+      "event_id": "prt-000006",
+      "sequence": 6,
+      "timestamp": "2026-11-19T15:47:30.197Z",
+      "event_type": "sync_upload",
+      "source_asset": "sync-worker",
+      "outcome": "denied",
+      "detail": {
+        "process": "share-helper",
+        "account": "svc-sync",
+        "destination": "partner.example.test",
+        "folder": "probe",
+        "documents": 1,
+        "bytes": 0,
+        "reason": "flow_restricted",
+        "probe": true
+      }
+    }
+  ]
+}
