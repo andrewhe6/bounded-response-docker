@@ -16,7 +16,7 @@ A MINOR release for the agent's section T (decision D52): agent contract 1.3.0 t
   (one failed sign-in for one account from each of several test clients).
 - **Changed** `/ready` to agent contract 1.3.0; `verify.py` checks the new controls in all three modes.
 
-## signin-v1.0.0 (unreleased)
+## signin-v1.0.0 (2026-11-25)
 
 - The demo sign-in app: synthetic accounts, a web app on 8782, ambient sign-ins and an operator CLI.
 - Agent contract 1.2.0 natively through the vendored `contract_kit`: standard `login` events;
