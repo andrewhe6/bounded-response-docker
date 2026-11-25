@@ -1,6 +1,6 @@
 # Changelog
 
-## signin-v1.0.0 (unreleased)
+## signin-v1.0.0 (2026-11-25)
 
 - The demo sign-in app: synthetic accounts, a web app on 8782, ambient sign-ins and an operator CLI.
 - Agent contract 1.2.0 natively through the vendored `contract_kit`: standard `login` events;

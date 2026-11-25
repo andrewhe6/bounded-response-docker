@@ -1,6 +1,6 @@
 # Changelog
 
-## authlog-v1.0.0 (unreleased)
+## authlog-v1.0.0 (2026-11-25)
 
 - A synthetic SSH host whose sshd lines (Failed and Accepted sign-ins) go to standard output, with
   ambient sign-ins and a burst of failures on request; no control at all.
