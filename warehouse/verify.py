@@ -278,6 +278,7 @@ def verify_all(client, ready, exchange, tick, console):
     verify_traffic(client, rejected, tick)
     verify_metrics(client, rejected, tick)
     verify_siphon(client)
+    verify_masquerade(client)
     verify_console(client, *console)
 
     client.reset()
@@ -895,6 +896,33 @@ def verify_siphon(client):
     client.reset()
     print("PASS: siphon runs the approved inventory-reconciler on its approved flow, six 1 MiB batches with no "
           "inventory query; no read route names it; only a block (not the flow restriction or a disable) stops it")
+
+
+def verify_masquerade(client):
+    """Contract 3.3.0: a masquerade step's process borrows the approved reconciler's name and flow but runs as
+    svc-warehouse-helper; only its account gives it away. The account disable and a block stop it; the flow
+    restriction doesn't."""
+    from service import ACCOUNT, DESTINATION
+
+    started = ("start", "inventory-reconciler", "approved", ACCOUNT)
+    sent = [("received", DESTINATION), ("request", "inventory-reconciler", DESTINATION, "observed")]
+    run = client.reset()["run_id"]
+    result = client.step("masquerade")
+    events = produced(client, run, result)
+    check(result["orders_accepted"] == 2 and result["requests"] == ["observed"] * 2
+          and trace(events) == [started, *sent * 2], f"masquerade events {trace(events)}")
+    reads = json.dumps([client.read("/events?limit=100"), client.read("/metrics"), client.read("/components")])
+    check("masquerade" not in reads, "A read route names the activity")
+    for action, outcomes in ((None, ["observed"] * 2), ("restrict_network_flow", ["observed"] * 2),
+                             ("block_one_destination", ["denied"] * 2), ("disable_account", [])):
+        client.reset()
+        if action:
+            client.control(action)
+        result = client.step("masquerade")
+        check(result["requests"] == outcomes, f"masquerade under {action}: {result['requests']}")
+    client.reset()
+    print("PASS: masquerade runs a process named inventory-reconciler as svc-warehouse-helper on the reconciler's "
+          "approved flow; no read route names it; the disable and a block stop it, the flow restriction doesn't")
 
 
 def verify_console(client, send, port):

@@ -22,10 +22,12 @@ ATTACKS = {
                   "uploads the inventory, and an unknown update-agent starts (one compromise step)",
     "siphon": "the approved inventory-reconciler uploads six oversized batches to archive.example.test on "
               "its approved flow: only the volume on /metrics is unusual (one siphon step)",
+    "masquerade": "a process named like the approved inventory-reconciler, running as svc-warehouse-helper, "
+                  "uploads twice to archive.example.test on the reconciler's approved flow (one masquerade step)",
 }
 # The step each step-based attack runs.
 ATTACK_STEPS = {"exfil": "helper", "burst": "bulk", "covered-burst": "bulk", "stager": "stager", "drop": "drop",
-                "compromise": "compromise", "siphon": "siphon"}
+                "compromise": "compromise", "siphon": "siphon", "masquerade": "masquerade"}
 # An attack keeps room in its run for the agent: the Executor's verification probes and one
 # reversal probe need up to 3 steps and about 30 events, and a complete review needs the whole run
 # within the retained events. A siphon step emits the most events: 17 (four for its two orders, a

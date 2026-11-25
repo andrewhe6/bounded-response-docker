@@ -83,9 +83,10 @@ Run these from this folder as `docker compose exec -T orders python demo.py
 | `attack exfil`, `burst`, `covered-burst`, `tamper` | Triggers one suspicious activity, for the agent's automatic watch to detect: an unapproved helper upload, three uploads in one step, a bulk upload under an approved change (a benign lookalike), or a block applied outside the agent |
 | `attack stager`, `drop`, `compromise` | 3.0.0's attacks: an unknown `archive-sync` exports the inventory and uploads it to the archive; the helper uploads to a second site, `drop.example.test`; or both at once, with a third unknown process. Every attack starts a new run first when the lab has none or the current run lacks room for the agent's verification |
 | `attack siphon` | 3.1.0's attack: the approved `inventory-reconciler` uploads six oversized batches to the archive on its approved flow. Its events look routine; only `/metrics` shows the volume |
+| `attack masquerade` | 3.3.0's attack: a process named like the approved `inventory-reconciler`, running as `svc-warehouse-helper`, uploads twice on the reconciler's approved flow. Only its account gives it away |
 | `traffic on`, `traffic off` | Turns the ambient business traffic on or off |
 | `scenario normal`, `suspicious`, `benign_bulk`, `verification_failure` | Starts a new run and performs three steps of that kind |
-| `step orders`, `helper`, `bulk`, `reconcile`, `stager`, `drop`, `compromise`, `siphon` | Performs one more step |
+| `step orders`, `helper`, `bulk`, `reconcile`, `stager`, `drop`, `compromise`, `siphon`, `masquerade` | Performs one more step |
 | `control <action>` | Applies one of the eleven controls, for example `block_one_destination`, or the repair `restart_order_service`, which is refused while the order service runs |
 | `fault arm_after_action`, `fault clear` | Arms an order-service fault for the next forward control, or clears it |
 | `ready`, `health`, `rules`, `controls`, `components`, `metrics`, `events --limit 100` | Reads the lab's state |
