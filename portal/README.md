@@ -82,7 +82,7 @@ first when the current one holds more than 900 events.
 | `demo.py attack key-scrape` | `key-reporting`, from an unfamiliar address, reads every folder it never reads |
 | `demo.py attack double-exfil` | `share-helper` and `doc-export` both upload to the partner |
 | `demo.py attack mass-overwrite` | `key-ben`, from an unfamiliar address, overwrites and deletes documents |
-| `demo.py attack tainted-upload` | `key-cyd` uploads a script named like a report to `shared`, and staff open it (1.1.0) |
+| `demo.py attack tainted-upload` | `key-cyd` uploads a script named like a report to `shared`, and `key-ben` opens it (1.1.0) |
 | `demo.py attack path-probe` | One client asks for 24 paths the portal doesn't serve (1.1.0) |
 | `demo.py routine` | One round of ordinary work, logged as events |
 | `demo.py traffic on` / `off` | Start or stop the ambient traffic |

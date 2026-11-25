@@ -69,7 +69,7 @@ ATTACKS = {
                     "partner.example.test",
     "mass-overwrite": "key-ben, from 198.51.100.23, overwrites projects and hr and deletes shared",
     # 1.1.0
-    "tainted-upload": f"key-cyd, from 198.51.100.24, uploads {TAINTED} to shared, and two staff keys read it",
+    "tainted-upload": f"key-cyd, from 198.51.100.24, uploads {TAINTED} to shared, and key-ben opens it twice",
     "path-probe": "203.0.113.50 asks for 24 document paths the portal doesn't serve, within a minute",
 }
 ROUTINE = "One round of ordinary work, logged: two reads, an upload, the scheduled reports and a partner sync"
@@ -427,7 +427,7 @@ class Portal:
     def _tainted_upload(self):
         """1.1.0: a script named like a report reaches the shared folder, and staff open it."""
         self.write("key-cyd", "upload", "shared", 1, client="198.51.100.24", log=True, document=TAINTED)
-        self.read("key-ana", "shared", 1, client="ws-ana", log=True, document=TAINTED)
+        self.read("key-ben", "shared", 1, client="ws-ben", log=True, document=TAINTED)
         self.read("key-ben", "shared", 1, client="ws-ben", log=True, document=TAINTED)
 
     def _path_probe(self):

@@ -1,6 +1,6 @@
 {
-  "deployment_id": "portal-02f8790c",
-  "run_id": "886a8b001801a297ebe924d0",
+  "deployment_id": "portal-4f66592f",
+  "run_id": "dbcc72869db57f42dfa10bd2",
   "latest_sequence": 6,
   "first_retained": 1,
   "dropped_events": 0,
@@ -9,7 +9,7 @@
     {
       "event_id": "prt-000001",
       "sequence": 1,
-      "timestamp": "2026-11-25T03:04:37.721Z",
+      "timestamp": "2026-11-25T03:21:10.129Z",
       "event_type": "process_started",
       "source_asset": "sync-worker",
       "outcome": "observed",
@@ -21,7 +21,7 @@
     {
       "event_id": "prt-000002",
       "sequence": 2,
-      "timestamp": "2026-11-25T03:04:37.721Z",
+      "timestamp": "2026-11-25T03:21:10.129Z",
       "event_type": "sync_upload",
       "source_asset": "sync-worker",
       "outcome": "allowed",
@@ -39,7 +39,7 @@
     {
       "event_id": "prt-000003",
       "sequence": 3,
-      "timestamp": "2026-11-25T03:04:37.721Z",
+      "timestamp": "2026-11-25T03:21:10.129Z",
       "event_type": "sync_upload",
       "source_asset": "sync-worker",
       "outcome": "allowed",
@@ -57,7 +57,7 @@
     {
       "event_id": "prt-000004",
       "sequence": 4,
-      "timestamp": "2026-11-25T03:04:37.721Z",
+      "timestamp": "2026-11-25T03:21:10.129Z",
       "event_type": "sync_upload",
       "source_asset": "sync-worker",
       "outcome": "allowed",
@@ -75,21 +75,21 @@
     {
       "event_id": "prt-000005",
       "sequence": 5,
-      "timestamp": "2026-11-25T03:04:37.721Z",
+      "timestamp": "2026-11-25T03:21:10.129Z",
       "event_type": "control_changed",
       "source_asset": "portal",
       "outcome": "changed",
       "detail": {
         "action": "restrict_helper_flow",
         "target": "sync-worker/share-helper>partner.example.test",
-        "operation_id": "OP-F97AAC779BD4",
+        "operation_id": "OP-594D5D72C8CD",
         "in_effect": true
       }
     },
     {
       "event_id": "prt-000006",
       "sequence": 6,
-      "timestamp": "2026-11-25T03:04:37.721Z",
+      "timestamp": "2026-11-25T03:21:10.129Z",
       "event_type": "sync_upload",
       "source_asset": "sync-worker",
       "outcome": "denied",

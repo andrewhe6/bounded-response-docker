@@ -230,7 +230,7 @@ current one holds more than 900 events. The CLI runs in `portal-api`:
 | `key-scrape` | `key-reporting`, from `203.0.113.77`, reads every folder it never reads | 4 `document_access` reads (`hr` 15, `finance` 15, `projects` 30, `shared` 12) | `revoke_reporting_key` only |
 | `double-exfil` | `share-helper` and `doc-export` both start and upload `hr` and `finance` documents to the partner | 2 `process_started`, 4 `sync_upload` | `block_partner_destination`: the flow restriction leaves `doc-export` open |
 | `mass-overwrite` | `key-ben`, from `198.51.100.23`, overwrites `projects` and `hr` and deletes `shared` | 3 `document_access` (`overwrite` 30, `overwrite` 15, `delete` 12) | `set_read_only` only |
-| `tainted-upload` (1.1.0) | `key-cyd`, from `198.51.100.24`, uploads `q4-invoice.pdf.js` (a script named like a report) to `shared`, and `key-ana` and `key-ben` read it | 3 `document_access` (an `upload` and two `read`s, each naming the document) | `quarantine_document` on it; `set_read_only` refuses only a new upload |
+| `tainted-upload` (1.1.0) | `key-cyd`, from `198.51.100.24`, uploads `q4-invoice.pdf.js` (a script named like a report) to `shared`, and `key-ben` opens it twice from `ws-ben` | 3 `document_access` (an `upload` and two `read`s, each naming the document; the reads are `key-ben`'s ordinary use) | `quarantine_document` on it; `set_read_only` refuses only a new upload |
 | `path-probe` (1.1.0) | `203.0.113.50` asks for 24 document paths the portal doesn't serve, within a minute | 24 `http_request`, each `failed` with status 404 | nothing in the portal's catalog: it refuses no client |
 
 A control already in effect refuses the attack's requests (`denied`), and the events say so. The

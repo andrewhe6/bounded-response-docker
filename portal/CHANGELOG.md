@@ -14,7 +14,7 @@ field is unchanged: an agent's 1.0.0 manifest can ignore all of it.
   in the request, refuses every read, overwrite and delete until `release_document`. A document named in an
   upload carries `document` and `document_type` in its `document_access` event.
 - **Added** two attack variants: `tainted-upload` (`key-cyd`, from `198.51.100.24`, uploads
-  `q4-invoice.pdf.js` to `shared`, and two staff keys read it) and `path-probe` (`203.0.113.50` asks for 24
+  `q4-invoice.pdf.js` to `shared`, and `key-ben` opens it twice) and `path-probe` (`203.0.113.50` asks for 24
   document paths the portal doesn't serve, each an `http_request` event: `client`, `user`, `method`, `path`,
   `status`). Neither name appears in a contract answer.
 - **Added** `verify.py` groups for both variants and the quarantine, in all three modes; the examples are

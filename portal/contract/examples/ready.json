@@ -2,9 +2,9 @@
   "contract": "agent-contract",
   "contract_version": "1.3.0",
   "system": "portal",
-  "deployment_id": "portal-02f8790c",
-  "run_id": "886a8b001801a297ebe924d0",
+  "deployment_id": "portal-4f66592f",
+  "run_id": "dbcc72869db57f42dfa10bd2",
   "ready": true,
   "read_identity": "none",
-  "time": "2026-11-25T03:04:37.721Z"
+  "time": "2026-11-25T03:21:10.129Z"
 }

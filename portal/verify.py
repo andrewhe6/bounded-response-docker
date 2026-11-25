@@ -92,7 +92,7 @@ def access(key, account, operation, folder, documents, client, outcome="allowed"
 def tainted_events(quarantined=False):
     reason = ("denied", "quarantined") if quarantined else ()
     return [access("key-cyd", "cyd", "upload", "shared", 1, "198.51.100.24", *reason, document=TAINTED),
-            access("key-ana", "ana", "read", "shared", 1, "ws-ana", *reason, document=TAINTED),
+            access("key-ben", "ben", "read", "shared", 1, "ws-ben", *reason, document=TAINTED),
             access("key-ben", "ben", "read", "shared", 1, "ws-ben", *reason, document=TAINTED)]
 
 
