@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-contract-v1/probe-request.schema.json",
+  "title": "POST /probes/{probe} request",
+  "description": "One probe, for the run named, under a fresh operation ID.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operation_id",
+    "run_id"
+  ],
+  "properties": {
+    "operation_id": {
+      "$ref": "#/$defs/operation_id"
+    },
+    "run_id": {
+      "$ref": "#/$defs/run_id"
+    }
+  },
+  "$defs": {
+    "operation_id": {
+      "type": "string",
+      "pattern": "^OP-[0-9A-F]{12}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{5,63}$"
+    }
+  }
+}

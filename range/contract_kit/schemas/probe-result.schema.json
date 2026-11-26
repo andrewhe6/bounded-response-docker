@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-contract-v1/probe-result.schema.json",
+  "title": "POST /probes/{probe} answer",
+  "description": "Whether the probed activity was allowed, denied or failed, and the events it recorded. It changes no control.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operation_id",
+    "probe",
+    "run_id",
+    "outcome",
+    "event_ids"
+  ],
+  "properties": {
+    "operation_id": {
+      "$ref": "#/$defs/operation_id"
+    },
+    "probe": {
+      "$ref": "#/$defs/name"
+    },
+    "run_id": {
+      "$ref": "#/$defs/run_id"
+    },
+    "outcome": {
+      "enum": [
+        "allowed",
+        "denied",
+        "failed"
+      ]
+    },
+    "event_ids": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/event_id"
+      }
+    }
+  },
+  "$defs": {
+    "operation_id": {
+      "type": "string",
+      "pattern": "^OP-[0-9A-F]{12}$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{5,63}$"
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,7}-[0-9]{6,12}$"
+    }
+  }
+}
