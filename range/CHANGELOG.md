@@ -1,6 +1,6 @@
 # Changelog
 
-## range-v1.0.0 (unreleased)
+## range-v1.0.0 (2026-11-25)
 
 The first release, for the agent's plan section L (decisions D54 and D55).
 
