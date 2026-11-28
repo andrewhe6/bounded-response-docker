@@ -68,6 +68,10 @@ docker compose --profile agent-contract up -d --build --wait --wait-timeout 120
 The agent's `[contract]` table then names `system = "warehouse"`,
 `read_url = "http://127.0.0.1:8769"`, `control_via = "exec"`, this folder as
 `exec_dir`, `exec_service = "adapter"` and `exec_program = "contract-control"`.
+The adapter's `bounded-response.attach` label (3.3.1) says so: attached as a
+Compose project with the profile enabled (`COMPOSE_PROFILES=agent-contract`),
+`bounded-agent attach` takes its controls through `contract-control` without
+asking; attached by its URL, it asks.
 The adapter sends each control and verification step with a scoped identity
 that reaches nothing else, journals every operation, and never holds the lab's
 own token. Its mapping is in the [contract](contract/README.md#what-changed-in-320).
