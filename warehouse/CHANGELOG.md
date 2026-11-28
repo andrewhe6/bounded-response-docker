@@ -3,6 +3,16 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v3.3.1 (unreleased)
+
+A PATCH release: a Compose label only. The API, every route, key set, event variant, status and message is
+unchanged, and `/ready` still reports `"contract_version": "3.3.0"`.
+
+- **Added** the `bounded-response.attach` label on the agent-contract adapter,
+  `contract:${WAREHOUSE_ADAPTER_PORT:-8769} exec:contract-control`: the agent's attach (its decision D67)
+  then sends controls through `contract-control` in the adapter's container instead of over HTTP, with
+  no question. A label adds no action, no automatic action and no pin.
+
 ## warehouse-v3.3.0 (2026-11-25)
 
 API version 3.3.0, a MINOR release for the agent's section T (T5): one more step activity, modeled on a

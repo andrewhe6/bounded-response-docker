@@ -118,6 +118,10 @@ services:
       retries: 20
       start_period: 5s
     ports: ["127.0.0.1:${WAREHOUSE_ADAPTER_PORT:-8769}:8000"]
+    labels:
+      # 3.3.1: how the bounded response agent attaches to the adapter: its contract on this loopback port,
+      # and its controls through contract-control in this service. A label adds no action and no pin.
+      bounded-response.attach: "contract:${WAREHOUSE_ADAPTER_PORT:-8769} exec:contract-control"
 networks:
   host_access: {}
   operations:
