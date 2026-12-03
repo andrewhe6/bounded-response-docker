@@ -126,9 +126,14 @@ def latest(client: Client) -> int:
 
 def verify_reads(client: Client) -> str:
     status, ready = client.get("/ready")
-    check("ready answers contract 1.3.0 for the range", status == 200 and ready.get("system") == "range"
-          and ready.get("contract_version") == "1.3.0", str(ready)[:200])
+    check("ready answers contract 1.4.0 for the range", status == 200 and ready.get("system") == "range"
+          and ready.get("contract_version") == "1.4.0", str(ready)[:200])
     contract_kit.check(ready, "ready")
+    began = time.monotonic()
+    status, page = client.get(f"/events?after={latest(client)}&limit=1&wait=1")  # 1.1.0: contract 1.4.0's waiting read
+    took = time.monotonic() - began
+    check("a read of /events that waits answers within its wait", status == 200 and took < 2.5,
+          f"{status} after {took:.1f} s")
     status, caps = client.get("/capabilities")
     contract_kit.check(caps, "capabilities")
     actions = {item["name"]: item for item in caps["actions"]}

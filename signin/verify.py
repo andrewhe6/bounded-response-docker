@@ -76,8 +76,14 @@ class Web:
 def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callable[[float], None],
            duration: int, web: Web | None = None) -> None:
     status, ready = client.get("/ready")
-    check("ready answers contract 1.3.0 for signin", status == 200 and ready.get("contract_version") == "1.3.0"
+    check("ready answers contract 1.4.0 for signin", status == 200 and ready.get("contract_version") == "1.4.0"
           and ready.get("system") == "signin", str(ready)[:200])
+    newest = client.get("/events?after=0&limit=1")[1]["latest_sequence"]
+    began = time.monotonic()
+    status, page = client.get(f"/events?after={newest}&limit=1&wait=1")  # 1.2.0: contract 1.4.0's waiting read
+    took = time.monotonic() - began
+    check("a read of /events that waits answers within its wait", status == 200 and took < 2.5,
+          f"{status} after {took:.1f} s")
     for path, schema in (("/capabilities", "capabilities"), ("/health", "health"), ("/controls", "controls"),
                          ("/metrics", "metrics"), ("/events?after=0&limit=100", "events")):
         status, answer = client.get(path)

@@ -2,7 +2,7 @@
 
 The attack range is a synthetic company in one container, built so that one Compose project exercises every
 part of the bounded response agent's loop: attach, map, detect, investigate, respond, judge, act and follow up.
-It serves the agent's own contract, **agent contract 1.3.0**, natively through its vendored `contract_kit`, so the
+It serves the agent's own contract, **agent contract 1.4.0** (since 1.1.0), natively through its vendored `contract_kit`, so the
 agent's contract connector needs no code for it. A lab operator starts simulated techniques from its console or
 its CLI. Everything is synthetic: the names, the documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`,
 `203.0.113.0/24`) and the `example.test` destinations.
@@ -157,4 +157,4 @@ python range_app.py traffic on|off
 
 ## Versions
 
-`range-1.0.0`: the first release, agent contract 1.3.0.
+`range-1.0.0`: the first release, agent contract 1.3.0. `range-1.1.0`: agent contract 1.4.0, a read of `/events` that waits.

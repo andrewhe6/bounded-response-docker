@@ -2,7 +2,7 @@
 
 What the document portal serves, and how it behaves, as release `portal-v1.1.0`. The portal is a
 small synthetic document portal that runs by itself in Docker on your own computer. It serves the
-bounded response agent's **agent contract 1.3.0** (`agent-contract-v1`, owned by the
+bounded response agent's **agent contract 1.4.0** (since 1.2.0) (`agent-contract-v1`, owned by the
 [agent repository](https://github.com/andrewhe6/bounded-response-agent/tree/main/docs/contracts/agent-contract-v1))
 through a vendored copy of the agent's `contract_kit`. This document says how the portal fills that
 contract in: its listeners and identities, its actions with their exact targets and reversals, its
@@ -15,7 +15,7 @@ container on an internal network, and the client addresses are from documentatio
 ## Versions
 
 This is portal 1.1.0, released as the tag `portal-v1.1.0`. `/ready` answers the agent contract's
-own version (`agent-contract`, `1.3.0`), which the vendored kit fixes. 1.1.0 adds the quarantine, two
+own version (`agent-contract`, `1.4.0`), which the vendored kit fixes. 1.1.0 adds the quarantine, two
 attack variants and the `http_request` event, and changes nothing 1.0.0 had. A portal MINOR release adds
 behavior an agent's reviewed manifest can ignore; a portal MAJOR release changes an action, a
 target, a probe or an event field a manifest relies on.

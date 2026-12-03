@@ -4,7 +4,7 @@ One container holds the whole company (contract/README.md, `range-1.0.0`): works
 with its database and keys, a file server, a backup server, an SSH bastion and an egress gateway, as state in
 this process. Its ordinary work runs by itself; a lab operator launches simulated techniques from the catalogue
 (catalogue.py) through the console (console.py) or this CLI. Every activity, ordinary or simulated, goes through
-one method here that honors the controls in effect and records one event of the agent contract 1.3.0, served
+one method here that honors the controls in effect and records one event of the agent contract 1.4.0, served
 natively through the vendored `contract_kit`, with nine actions whose target the request names.
 
 Nothing here is real: names, documentation addresses and `example.test` destinations. No event, answer or
@@ -39,7 +39,7 @@ from typing import Any, Callable
 from contract_kit import listener
 from contract_kit.system import ContractSystem, Health, TargetedAction
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CONTRACT_PORT, CONSOLE_PORT = 8000, 8002
 STATE = Path(os.environ.get("RANGE_STATE_DIR", "/state"))
 SECRETS = Path(os.environ.get("RANGE_SECRETS_DIR", "/run/secrets"))
