@@ -1,6 +1,11 @@
 # Warehouse lab API, version 3
 
-**Status: version 3.3.0, 2026-11-24, a MINOR release.** It adds one step activity, `masquerade`: a process
+**Status: version 3.4.0, 2026-12-02, a MINOR release.** No route, key set, event variant, status or message of
+this API changes. The agent-contract adapter beside it serves the bounded response agent's contract 1.4.0, whose
+read of `/events` may wait for a newer event (the agent's decision D72); the adapter checks this API's `/events`
+four times a second while a read waits.
+
+**Version 3.3.0, 2026-11-24, a MINOR release.** It adds one step activity, `masquerade`: a process
 named like the approved `inventory-reconciler`, running as `svc-warehouse-helper`, uploads twice on the
 reconciler's approved flow (see the step activities table below). Nothing else changes.
 

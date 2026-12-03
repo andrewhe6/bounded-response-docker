@@ -552,7 +552,13 @@ def check_ready(target):
     ready = target.ok("/ready", "ready")
     check(set(ready) == READY_KEYS, f"/ready keys {sorted(ready)}")
     check((ready["contract"], ready["contract_version"], ready["system"], ready["ready"]) ==
-          ("agent-contract", "1.3.0", "portal", True), f"/ready {ready}")
+          ("agent-contract", "1.4.0", "portal", True), f"/ready {ready}")
+    newest = target.ok("/events?after=0&limit=1", "events")["latest_sequence"]
+    began = time.monotonic()
+    waited = target.ok(f"/events?after={newest}&limit=1&wait=1", "events")  # 1.2.0: contract 1.4.0's waiting read
+    took = time.monotonic() - began
+    check(took < 2.5 and all(event["sequence"] > newest for event in waited["events"]),
+          f"a read of /events that waits answers within its wait ({took:.1f} s)")
     check(re.fullmatch(r"portal-[0-9a-f]{8}", ready["deployment_id"]), "deployment ID")
     check(ready["read_identity"] == ("bearer" if target.identities == "provisioned" else "none"), "read identity")
     capabilities = target.ok("/capabilities", "capabilities")

@@ -17,12 +17,13 @@ from typing import Any
 from contract_kit.validate import check_schema, validate
 
 CONTRACT = "agent-contract"
-CONTRACT_VERSION = "1.3.0"
+CONTRACT_VERSION = "1.4.0"
+MAX_EVENTS_WAIT = 5  # 1.4.0: the longest `wait`, in seconds, a read of /events may ask for
 SCHEMAS = Path(__file__).resolve().parent / "schemas"
 ROUTES = ("ready", "capabilities", "events", "health", "controls", "metrics", "operation",
           "control-request", "control-result", "probe-request", "probe-result", "error")
 
-__all__ = ["CONTRACT", "CONTRACT_VERSION", "ROUTES", "SCHEMAS", "STANDARD_EVENTS", "check", "schema",
+__all__ = ["CONTRACT", "CONTRACT_VERSION", "MAX_EVENTS_WAIT", "ROUTES", "SCHEMAS", "STANDARD_EVENTS", "check", "schema",
            "standard_problem"]
 # The helper (O13a): `from contract_kit.system import ContractSystem, Action, Probe, Health, Refused`
 # and `from contract_kit.listener import serve`. They import this module, so they aren't imported here.
@@ -39,12 +40,14 @@ STANDARD_EVENTS: dict[str, dict[str, Any]] = {
 
 def standard_problem(event: dict[str, Any]) -> str | None:
     """Why an event of a standard type breaks its shape, or None (also for any other type)."""
-    shape = STANDARD_EVENTS.get(event.get("event_type"))
+    event_type = event.get("event_type")
+    shape = STANDARD_EVENTS.get(event_type) if type(event_type) is str else None
     if shape is None:
         return None
     if event.get("outcome") not in shape["outcomes"]:
         return f"a {event['event_type']} event's outcome is one of {', '.join(shape['outcomes'])}"
-    detail = event.get("detail") if type(event.get("detail")) is dict else {}
+    given = event.get("detail")
+    detail: dict[str, Any] = given if type(given) is dict else {}
     for name, types in shape["detail"].items():
         if name not in detail or type(detail[name]) not in types:
             return f"a {event['event_type']} event's detail names {', '.join(shape['detail'])}"

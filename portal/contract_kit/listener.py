@@ -76,7 +76,7 @@ class _Handler(BaseHTTPRequestHandler):
 def serve(system: ContractSystem, host: str, port: int, *, names: Iterable[str] = ()) -> ThreadingHTTPServer:
     """Start a listener on (host, port) in a daemon thread; `names` are extra Host names it accepts
     (a Compose service name, say), besides 127.0.0.1 and localhost on the bound port."""
-    handler = type("Handler", (_Handler,), {})
+    handler: type[_Handler] = type("Handler", (_Handler,), {})
     server = ThreadingHTTPServer((host, port), handler)
     bound = server.server_address[1]
     handler.system = system

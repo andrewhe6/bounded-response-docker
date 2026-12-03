@@ -6,7 +6,8 @@ It is built from the agent's adapter template (`templates/adapter/`: the contain
 service, the vendored `contract_kit` with SOURCE.json), with the lab's HTTP API as its source instead
 of an app's logs. The agent repository's docs/contracts/agent-contract-v1/mapping.md is the mapping.
 
-- **Reads** go to the coordinator on the project's network and are translated on each request:
+- **Reads** go to the coordinator on the project's network and are translated on each request (3.4.0, agent
+  contract 1.4.0: a read of `/events` may wait up to five seconds for a newer event, checked four times a second):
   events keep their `evt-NNNNNN` IDs and sequences, `workstation_id` moves into `detail.host`, a
   control event names its operation ID and whether it put the control in effect.
 - **Controls and probes** go to the coordinator's control listener with the lab's scoped adapter
@@ -27,6 +28,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections import OrderedDict
@@ -34,10 +36,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from contract_kit import CONTRACT, CONTRACT_VERSION, check
+from contract_kit import CONTRACT, CONTRACT_VERSION, MAX_EVENTS_WAIT, check
 from contract_kit.listener import serve
 
 SYSTEM = "warehouse"
+WAIT_STEP = 0.25  # contract 1.4.0: how often a read that waits checks the lab for a newer event
 ASSET, BACKUP = "workstation-07", "backup-station-01"
 ARCHIVE = "archive.example.test"
 FLOW = f"{ASSET}/warehouse-helper>{ARCHIVE}"
@@ -315,14 +318,20 @@ class Adapter:
                 "limits": {"events_page": 100, "retained_events": RETAINED, "series": MAX_SERIES}}
 
     def _events(self, query):
-        if set(query) - {"after", "limit"} or any(len(values) != 1 for values in query.values()):
-            return _error(400, "invalid_request", "Only after and limit are accepted.")
+        if set(query) - {"after", "limit", "wait"} or any(len(values) != 1 for values in query.values()):
+            return _error(400, "invalid_request", "Only after, limit and wait are accepted.")
         try:
             after, limit = int(query.get("after", ["0"])[0]), int(query.get("limit", ["100"])[0])
+            wait = int(query.get("wait", ["0"])[0])
         except ValueError:
-            return _error(400, "invalid_request", "after and limit are integers.")
-        if not 0 <= after <= 10**12 or not 1 <= limit <= 100:
-            return _error(400, "invalid_request", "after is 0 or more, and limit 1-100.")
+            return _error(400, "invalid_request", "after, limit and wait are integers.")
+        if not 0 <= after <= 10**12 or not 1 <= limit <= 100 or not 0 <= wait <= MAX_EVENTS_WAIT:
+            return _error(400, "invalid_request", f"after is 0 or more, limit 1-100, and wait 0-{MAX_EVENTS_WAIT} seconds.")
+        # Contract 1.4.0: a read that waits checks the lab for a newer event a few times a second, outside the lock,
+        # until one is there or its seconds are up.
+        until = time.monotonic() + wait
+        while wait and self.lab_events(0, 1)["latest_sequence"] <= after and time.monotonic() < until:
+            time.sleep(min(WAIT_STEP, max(0.0, until - time.monotonic())))
         with self.lock:  # a control's journal entry lands before its event is read
             page = self.lab_events(after, limit)
             if page["run_id"] is None:

@@ -1,5 +1,17 @@
 # Changelog
 
+## signin-v1.2.0 (2026-12-02)
+
+A MINOR release for the agent's task SPEED-2 (its decision D72): agent contract 1.4.0 through the vendored
+`contract_kit`. Every earlier action, target, probe, event and field is unchanged: an agent's earlier manifest
+reads it as before.
+
+- **Changed** the vendored `contract_kit` to the agent's 1.4.0 (agent commit in `contract_kit/SOURCE.json`, with
+  the kit's types): `/ready` answers `1.4.0`, and a read of `/events` may wait (`wait`, at most five seconds) for
+  an event newer than `after`, answered as soon as one is recorded. The agent sends it only between its own
+  scans, so it reads new events within a second.
+- `verify.py` checks a waiting read in all three modes.
+
 ## signin-v1.1.0 (2026-11-25)
 
 A MINOR release for the agent's section T (decision D52): agent contract 1.3.0 through the vendored

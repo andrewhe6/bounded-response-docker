@@ -28,7 +28,7 @@ import net
 from contract_kit.listener import serve
 from contract_kit.system import Action, ContractSystem, Health, Probe, TargetedAction
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SYSTEM, PREFIX, RETAINED = "portal", "prt", 1024
 API, WORKER = "portal-api", "sync-worker"
 DESTINATION = "partner.example.test"

@@ -2,7 +2,7 @@
 
 People sign in with a name and a password and get a session; every attempt is the agent contract's
 standard `login` event (contract 1.1.0), with the account tried and the client's address, and a change of
-password is a `credential_change` event. The app serves the agent contract 1.3.0 natively through its
+password is a `credential_change` event. The app serves the agent contract 1.4.0 natively through its
 vendored `contract_kit`, with five operations whose target the request names, each declaring the targets
 it always refuses (`protected_targets`, 1.2.0):
 
@@ -47,7 +47,7 @@ from typing import Any, Callable
 from contract_kit.listener import serve
 from contract_kit.system import ContractSystem, Health, TargetedAction
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ACCOUNTS = {"alice": "alice-pass", "bob": "bob-pass", "carol": "carol-pass", "dana": "dana-pass",
             "admin": "admin-pass"}
 ADMIN = "admin"

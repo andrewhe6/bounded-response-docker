@@ -1062,7 +1062,7 @@ def verify_adapter_identity(client, exchange):
 
 
 def verify_adapter(client, adapter):
-    """Contract 3.2.0: the agent-contract adapter serves the agent's contract 1.0.0 over this lab."""
+    """Contract 3.2.0: the agent-contract adapter serves the agent's contract over this lab (1.4.0 since 3.4.0)."""
     import service
 
     status, ready = adapter.read("/ready")
@@ -1089,7 +1089,13 @@ def verify_adapter(client, adapter):
     run = client.reset()["run_id"]
     ready = ok("/ready", "ready")
     check((ready["contract"], ready["contract_version"], ready["system"], ready["run_id"], ready["ready"],
-           ready["read_identity"]) == ("agent-contract", "1.0.0", "warehouse", run, True, "none"), f"{ready}")
+           ready["read_identity"]) == ("agent-contract", "1.4.0", "warehouse", run, True, "none"), f"{ready}")
+    began = time.monotonic()  # 3.4.0: agent contract 1.4.0's waiting read, through the adapter
+    newest = ok("/events?after=0&limit=1", "events")["latest_sequence"]
+    waited = ok(f"/events?after={newest}&limit=1&wait=1", "events")
+    took = time.monotonic() - began
+    check(took < 3 and all(event["sequence"] > newest for event in waited["events"]),
+          f"The adapter's waiting read answers within its wait ({took:.1f} s)")
     check(re.fullmatch(r"warehouse-[0-9a-f]{8}", ready["deployment_id"]), "The adapter's deployment ID")
     capabilities = ok("/capabilities", "capabilities")
     forward = {item["name"]: (item["kind"], item["target"], item["reversal"]) for item in capabilities["actions"]
@@ -1127,7 +1133,7 @@ def verify_adapter(client, adapter):
     check(ok("/metrics", "metrics")["series"] == client.read("/metrics")["series"], "The adapter's metrics")
     if adapter.post is None:
         client.reset()
-        print("PASS: the adapter's reads translate this lab (ready, capabilities, events with detail.host, health "
+        print("PASS: the adapter's reads translate this lab (ready, a read that waits, capabilities, events with detail.host, health "
               "with the ambient business count, metrics); its controls are checked with --local and --in-process")
         return
     def control(action, target=None, run_id=None, op=None, token="agent"):

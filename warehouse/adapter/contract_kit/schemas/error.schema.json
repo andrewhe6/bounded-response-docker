@@ -19,6 +19,7 @@
         "stale_run",
         "invalid_target",
         "unknown_action",
+        "invalid_parameters",
         "unavailable",
         "no_run"
       ]

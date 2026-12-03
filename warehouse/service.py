@@ -25,7 +25,7 @@ ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "3.3.0"
+CONTRACT_VERSION = "3.4.0"
 # A run's capacity (3.0.0): retained events, steps, and itemized orders the service accepts.
 RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 120, 240
 # The coordinator's peers (3.0.0 adds workstation-08, inventory and reporting).

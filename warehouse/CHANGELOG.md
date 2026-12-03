@@ -3,6 +3,19 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v3.4.0 (2026-12-02)
+
+A MINOR release for the agent's task SPEED-2 (its decision D72): the agent-contract adapter serves agent
+contract 1.4.0. No route, key set, event variant, status or message of the lab's own API changes; `/ready` reports
+`"contract_version": "3.4.0"`. It includes 3.3.1's label below.
+
+- **Added** to the adapter: a read of `/events` may wait (`wait`, at most five seconds) for an event newer than
+  `after`; the adapter checks the lab's `/events` four times a second, outside its lock, until one is there or
+  the time is up. The agent sends `wait` only between its own scans, so it reads new events within a second.
+- **Changed** the adapter's vendored `contract_kit` to the agent's 1.4.0 (with its types), so `/ready` on the
+  adapter reports `"contract_version": "1.4.0"` (it reported 1.0.0); every answer it gave is still valid.
+- `verify.py` checks a waiting read through the adapter, in all three modes.
+
 ## warehouse-v3.3.1 (unreleased)
 
 A PATCH release: a Compose label only. The API, every route, key set, event variant, status and message is
