@@ -168,4 +168,4 @@ python range_app.py traffic on|off
 ## Versions
 
 `range-1.0.0`: the first release, agent contract 1.3.0. `range-1.1.0`: agent contract 1.4.0, a read of `/events` that waits. `range-1.2.0`: agent contract 1.5.0, three
-actions with no undo.
+actions with no undo. `range-1.2.1`: the same, with no secret word in `/capabilities`.
