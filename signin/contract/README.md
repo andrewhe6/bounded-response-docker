@@ -1,6 +1,6 @@
 # The sign-in app's contract
 
-The app (1.3.0) serves the bounded response agent's contract 1.5.0 (`docs/contracts/agent-contract-v1/` in
+The app (1.3.1) serves the bounded response agent's contract 1.5.0 (`docs/contracts/agent-contract-v1/` in
 the agent repository) through its vendored `contract_kit` (see `../contract_kit/SOURCE.json`), on
 one listener at `127.0.0.1:8780`: reads under the read identity when one is provisioned, controls
 under the control identity.

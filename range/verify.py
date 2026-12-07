@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import re
 import secrets
 import socket
 import sys
@@ -53,6 +54,10 @@ TEMPORARY = {"rate_limit_logins": 3600, "block_client": 3600, "end_sessions": 90
 PERMANENT = {"purge_quarantined_file": ("purge", "quarantine_file", ()),
              "rotate_key": ("rotate_credential", "revoke_key", ("key-monitor",)),
              "purge_sessions": ("purge", "end_sessions", ("admin", "svc-monitor"))}
+
+
+SECRET_WORDS = re.compile(r"(password|passwd|secret|api[_-]?key|private[_ ]key|BEGIN [A-Z ]*KEY|bearer\s+[A-Za-z0-9])",
+                          re.IGNORECASE)  # the agent's system check (its conformance.py)
 
 
 def check(name: str, passed: bool, detail: str = "") -> None:
@@ -140,6 +145,8 @@ def verify_reads(client: Client) -> str:
           f"{status} after {took:.1f} s")
     status, caps = client.get("/capabilities")
     contract_kit.check(caps, "capabilities")
+    # 1.2.1: the agent's system check fails an answer that names a secret; so does this one
+    check("no answer of /capabilities names a secret", not SECRET_WORDS.search(json.dumps(caps)))
     actions = {item["name"]: item for item in caps["actions"]}
     check("capabilities list the nine targeted actions with their kinds, reversals and protected targets",
           all(name in actions and actions[name]["kind"] == kind and actions[name]["reversal"] == reversal

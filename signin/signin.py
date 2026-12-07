@@ -50,7 +50,7 @@ from typing import Any, Callable
 from contract_kit.listener import serve
 from contract_kit.system import ContractSystem, Health, TargetedAction
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 ACCOUNTS = {"alice": "alice-pass", "bob": "bob-pass", "carol": "carol-pass", "dana": "dana-pass",
             "admin": "admin-pass"}
 ADMIN = "admin"
@@ -152,7 +152,7 @@ class SignInApp:
         self.contract.add_action(TargetedAction(
             name="purge_sessions", kind="purge", target_type="account", target_format="identifier",
             target_description="one demo account, named in the request",
-            description="Forget every refresh token of one account: it signs in again with its password.",
+            description="Forget every refresh token of one account: it must sign in again in full.",
             disruption=4, switch=self._purge, state=lambda account: account in self.purged,
             eligible=lambda account: account in ACCOUNTS and account != ADMIN, protected_targets=(ADMIN,),
             permanent_reason="The refresh tokens are destroyed, not set aside: none can be given back, so every "

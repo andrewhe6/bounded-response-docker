@@ -1,5 +1,11 @@
 # Changelog
 
+## signin-v1.3.1 (2026-12-06)
+
+A PATCH release: `purge_sessions`'s description no longer names a password ("it must sign in again in full"), since
+the agent's system check fails any answer that names a secret. `verify.py` now checks `/capabilities` for the same
+words in all three modes. Nothing else changes.
+
 ## signin-v1.3.0 (2026-12-06)
 
 A MINOR release for the agent's task OPT-7 (its decision D74): agent contract 1.5.0 through the vendored

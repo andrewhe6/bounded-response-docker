@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import socket
 import sys
@@ -27,6 +28,10 @@ import contract_kit
 import signin
 
 FAILURES: list[str] = []
+
+
+SECRET_WORDS = re.compile(r"(password|passwd|secret|api[_-]?key|private[_ ]key|BEGIN [A-Z ]*KEY|bearer\s+[A-Za-z0-9])",
+                          re.IGNORECASE)  # the agent's system check (its conformance.py)
 
 
 def check(name: str, passed: bool, detail: str = "") -> None:
@@ -95,7 +100,10 @@ def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callab
         except ValueError:
             valid = False
         check(f"{path.split('?')[0]} matches its schema", valid, str(answer)[:200])
-    actions = {item["name"]: item for item in client.get("/capabilities")[1]["actions"]}
+    capabilities = client.get("/capabilities")[1]
+    # 1.3.1: the agent's system check fails an answer that names a secret; so does this one
+    check("no answer of /capabilities names a secret", not SECRET_WORDS.search(json.dumps(capabilities)))
+    actions = {item["name"]: item for item in capabilities["actions"]}
     check("five targeted actions with their formats and kinds (1.1.0: contract 1.3.0's kinds)",
           actions.get("rate_limit_logins", {}).get("target_format") == "ip_address"
           and actions["rate_limit_logins"].get("max_duration_seconds") == 3600

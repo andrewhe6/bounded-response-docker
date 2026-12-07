@@ -40,7 +40,7 @@ from typing import Any, Callable
 from contract_kit import listener
 from contract_kit.system import ContractSystem, Health, TargetedAction
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 CONTRACT_PORT, CONSOLE_PORT = 8000, 8002
 STATE = Path(os.environ.get("RANGE_STATE_DIR", "/state"))
 SECRETS = Path(os.environ.get("RANGE_SECRETS_DIR", "/run/secrets"))
@@ -226,12 +226,12 @@ class Range:
                   lambda target: target in self.files, (),
                   "The file's bytes are deleted from the share, with no copy kept.", "quarantine_file")
         permanent("rotate_key", "rotate_credential", "key", "one API key the range knows, named in the request",
-                  "Issue a new secret for one API key to the app that owns it, and destroy the old one.", "rotated",
+                  "Issue a new value for one API key to the app that owns it, and destroy the old one.", "rotated",
                   lambda target: target in self.keys and target not in PROTECTED_KEYS, PROTECTED_KEYS,
-                  "The old secret is destroyed: whoever held a copy can't use it again, and it can't be given back.",
+                  "The old key value is destroyed: whoever held a copy can't use it again, and it can't be given back.",
                   "revoke_key")
         permanent("purge_sessions", "purge", "account", account,
-                  "Forget every remembered sign-in of one account: it signs in again with its password.",
+                  "Forget every remembered sign-in of one account: it must sign in again in full.",
                   "purged_sessions", lambda target: target in self.accounts and target not in PROTECTED_ACCOUNTS,
                   PROTECTED_ACCOUNTS, "The remembered sign-ins are destroyed, not set aside: none can be given back.",
                   "end_sessions")
