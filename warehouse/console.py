@@ -144,7 +144,7 @@ class Console:
             events = list(lab.events)[-FEED:]
         journal = list(self.journal)
         return {"run_id": run, "health": read("/health"), "controls": read("/controls"),
-                "components": read("/components"), "fault": fault, "journal": journal[::-1],
+                "more_controls": read("/more-controls"), "components": read("/components"), "fault": fault, "journal": journal[::-1],
                 "feed": [self.labelled(event, journal) for event in reversed(events)]}
 
     @staticmethod

@@ -254,6 +254,13 @@ function renderState(status) {
     items.push(["workstation-07 connected", yesNo(controls.workstation.connected, true)]);
     items.push(["Lane A order intake on", controls.order_intake.active]);
   }
+  const more = status.more_controls || {};
+  if (more.flow_rate_limit) {  // 3.5.0
+    items.push(["Helper's archive flow rate-limited", yesNo(more.flow_rate_limit.limited, false)]);
+    items.push(["Staged export quarantined", yesNo(more.export.quarantined, false)]);
+    items.push(["Staged export wiped (no undo)", yesNo(more.export.wiped, false)]);
+    items.push(["Helper's sessions on workstation-07 ended", yesNo(more.sessions.ended, false)]);
+  }
   if (status.fault.armed || status.fault.active) {
     items.push(["Fault", el("span", status.fault.active ? "active: the order service has failed" : "armed", "no")]);
   }

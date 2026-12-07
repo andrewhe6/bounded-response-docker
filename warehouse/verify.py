@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -47,6 +48,10 @@ METRIC_LABELS = {"gateway_requests_total": FLOW_LABELS, "gateway_bytes_total": F
                  "process_runs_total": ("host", "process", "account"),
                  "inventory_rows_read_total": ("host", "process", "account", "query"),
                  "orders_total": ("station", "outcome"), "control_denials_total": ("host", "reason")}
+# Contract 3.5.0: GET /more-controls.
+MORE_KEYS = {"run_id", "flow_rate_limit", "export", "sessions"}
+MORE_PARTS = {"flow_rate_limit": {"id", "limited", "bytes_per_minute", "until"},
+              "export": {"id", "quarantined", "wiped"}, "sessions": {"id", "ended"}}
 RECONCILER = ("workstation-07", "inventory-reconciler", "svc-reconciler")
 REPORTER = ("reporting", "report-builder", "svc-reporting")
 
@@ -279,6 +284,7 @@ def verify_all(client, ready, exchange, tick, console):
     verify_metrics(client, rejected, tick)
     verify_siphon(client)
     verify_masquerade(client)
+    verify_more_controls(client, rejected)
     verify_console(client, *console)
 
     client.reset()
@@ -471,6 +477,107 @@ def verify_account_disable(client, rejected):
     check_controls(client, run)
     print("PASS: account disable refuses helper and bulk activity with one logged denial and no request; "
           "orders and reconcile continue; enable and reset restore it")
+
+
+def check_more(client, run, **expected):
+    """Exact /more-controls key sets (contract 3.5.0) and the expected state."""
+    view = client.read("/more-controls")
+    check(set(view) == MORE_KEYS and all(set(view[part]) == keys for part, keys in MORE_PARTS.items()),
+          f"/more-controls keys {sorted(view)}")
+    state = {"limited": view["flow_rate_limit"]["limited"], "quarantined": view["export"]["quarantined"],
+             "wiped": view["export"]["wiped"], "ended": view["sessions"]["ended"]}
+    wanted = {"limited": False, "quarantined": False, "wiped": False, "ended": False, **expected}
+    check(view["run_id"] == run and state == wanted, f"/more-controls state {state}, expected {wanted}")
+    check((view["flow_rate_limit"]["until"] is None) != state["limited"], "A rate limit's end")
+    return view
+
+
+def verify_more_controls(client, rejected):
+    """Contract 3.5.0: a flow rate limit the gateway lifts by itself, a quarantined export, ended sessions, and a
+    wipe with no undo, each with a control event and a /more-controls readback; /controls keeps its keys."""
+    from service import ACCOUNT, DESTINATION, EXPORT, FLOW, SESSIONS
+
+    run = client.reset()["run_id"]
+    before = check_more(client, run)
+    check((before["flow_rate_limit"]["id"], before["export"]["id"], before["sessions"]["id"])
+          == (FLOW, EXPORT, SESSIONS), "/more-controls identifiers")
+    check_controls(client, run)
+
+    control = client.control("rate_limit_flow")
+    after = check_more(client, run, limited=True)
+    check(set(control) == CONTROL_KEYS and control["before"] == before
+          and control["after"]["flow_rate_limit"]["limited"], "Rate limit response states")
+    changed = produced(client, run, control)
+    check(len(changed) == 1 and changed[0]["source_asset"] == "gateway"
+          and changed[0]["detail"] == {"action": "rate_limit_flow", "target": FLOW}, "Rate limit control event")
+    check_controls(client, run)  # /controls never shows it: its keys are version 2's
+    check(client.step("helper")["requests"] == ["denied"], "The rate limit let a 256 KiB upload through")
+    check(client.step("reconcile")["requests"] == ["observed"], "The rate limit stopped the reconciler")
+    check(client.step("drop")["requests"] == ["observed"], "The rate limit stopped the drop site")
+    client.control("lift_flow_rate_limit")
+    check_more(client, run)
+    check(client.step("helper")["requests"] == ["observed"], "Lifting the rate limit didn't restore the flow")
+    client.control("rate_limit_flow")
+    until = datetime.fromisoformat(client.read("/more-controls")["flow_rate_limit"]["until"])
+    left = (until - datetime.now(timezone.utc)).total_seconds()
+    check(0 < left <= 300, "A rate limit lasts at most 300 seconds")
+    if left <= 5:  # --local and --in-process set a short limit; in Docker it is 300 seconds
+        time.sleep(left + 0.5)
+        check_more(client, run)
+        lifted = [e for e in client.read("/events?limit=5")["events"] if e["event_type"] == "control_changed"]
+        check(lifted and lifted[-1]["detail"] == {"action": "lift_flow_rate_limit", "target": FLOW},
+              "The gateway's own lift wasn't recorded")
+        check(client.step("helper")["requests"] == ["observed"], "The rate limit outlived its end")
+        print("PASS: the gateway lifted the flow rate limit by itself at its end, with one control event")
+    else:
+        client.control("lift_flow_rate_limit")
+
+    control = client.control("quarantine_export")
+    check_more(client, run, quarantined=True)
+    check(produced(client, run, control)[0]["source_asset"] == "workstation", "Quarantine control event")
+    result = client.step("stager")
+    events = produced(client, run, result)
+    denials = [e for e in events if e["event_type"] == "control_denial"]
+    check(result["requests"] == [] and result["orders_accepted"] == 2, "A quarantined export was uploaded")
+    check(len(denials) == 1 and denials[0]["detail"] == {"reason": "export quarantined"}, "Quarantine denial")
+    check(not any(e["event_type"] == "db_query" for e in events), "A quarantined stager still exported")
+    check(client.step("helper")["requests"] == ["observed"], "The quarantine stopped the helper")
+    rejected(lambda: client.control("wipe_staged_export") and client.control("wipe_staged_export"), 409, "conflict")
+    check_more(client, run, quarantined=True, wiped=True)
+    result = client.step("stager")
+    check([e["detail"] for e in produced(client, run, result) if e["event_type"] == "control_denial"]
+          == [{"reason": "export wiped"}], "Wiped export denial")
+    rejected(lambda: client.control("release_export"), 409, "conflict")
+    check_more(client, run, quarantined=True, wiped=True)
+
+    run = client.reset()["run_id"]
+    check_more(client, run)
+    rejected(lambda: client.control("wipe_staged_export"), 409, "conflict")  # only once quarantined
+    client.control("quarantine_export")
+    client.control("release_export")
+    check_more(client, run)
+    check(client.step("stager")["requests"] == ["observed", "observed"], "Release didn't restore the stager")
+
+    client.control("end_sessions")
+    check_more(client, run, ended=True)
+    for activity in ("helper", "masquerade"):
+        result = client.step(activity)
+        denials = [e for e in produced(client, run, result) if e["event_type"] == "control_denial"]
+        check(result["requests"] == [] and [e["detail"] for e in denials] == [{"reason": "sessions ended"}],
+              f"Ended sessions still ran {activity}")
+    check(client.step("reconcile")["requests"] == ["observed"], "Ended sessions stopped the reconciler")
+    check_controls(client, run)  # the account stays enabled: label sync on workstation-08 goes on
+    client.control("allow_sessions")
+    check(client.step("helper")["requests"] == ["observed"], "Allowing sessions didn't restore the helper")
+    for action, target in (("rate_limit_flow", DESTINATION), ("end_sessions", ACCOUNT), ("quarantine_export", FLOW)):
+        rejected(lambda: client.mutate("/control", {"run_id": run, "action": action, "target": target}), 400,
+                 "target_out_of_scope")
+    client.control("end_sessions")
+    client.control("rate_limit_flow")
+    run = client.reset()["run_id"]
+    check_more(client, run)
+    print("PASS: 3.5.0's controls: a flow rate limit, a quarantined export, ended sessions and a wipe with no undo "
+          "(only once quarantined, never released), each read back on /more-controls; reset clears them")
 
 
 def order_stations(events):
@@ -959,7 +1066,8 @@ def verify_console(client, send, port):
         check(send("GET", "/api/status", {"Host": host, **wrong})[0] == 401, "Console status without its token")
     status, _, data = api("GET", "/api/status")
     view = json.loads(data)
-    check(status == 200 and set(view) == {"run_id", "health", "controls", "components", "fault", "journal", "feed"}
+    check(status == 200 and set(view) == {"run_id", "health", "controls", "more_controls", "components", "fault", "journal",
+                                          "feed"}
           and view["run_id"] == client.run_id(), f"Console status {sorted(view)}")
     action = json.dumps({"action": "traffic-off"}).encode()
     good = {"Origin": origin, "Content-Type": "application/json"}
@@ -1089,7 +1197,7 @@ def verify_adapter(client, adapter):
     run = client.reset()["run_id"]
     ready = ok("/ready", "ready")
     check((ready["contract"], ready["contract_version"], ready["system"], ready["run_id"], ready["ready"],
-           ready["read_identity"]) == ("agent-contract", "1.4.0", "warehouse", run, True, "none"), f"{ready}")
+           ready["read_identity"]) == ("agent-contract", "1.5.0", "warehouse", run, True, "none"), f"{ready}")
     began = time.monotonic()  # 3.4.0: agent contract 1.4.0's waiting read, through the adapter
     newest = ok("/events?after=0&limit=1", "events")["latest_sequence"]
     waited = ok(f"/events?after={newest}&limit=1&wait=1", "events")
@@ -1105,11 +1213,20 @@ def verify_adapter(client, adapter):
                       "disable_account": ("disable_account", service.ACCOUNT, "enable_account"),
                       "activate_backup": ("failover", service.INTAKE, "restore_primary"),
                       "isolate_workstation": ("isolate_host", service.ASSET, "reconnect_workstation"),
-                      "restart_order_service": ("repair", service.ORDER_SERVICE, None)}, f"{forward}")
+                      "restart_order_service": ("repair", service.ORDER_SERVICE, None),
+                      # 3.5.0: three more controls with their reversals, and one change with no undo
+                      "rate_limit_flow": ("rate_limit", service.FLOW, "lift_flow_rate_limit"),
+                      "quarantine_export": ("quarantine_file", service.EXPORT, "release_export"),
+                      "end_sessions": ("end_sessions", service.SESSIONS, "allow_sessions"),
+                      "wipe_staged_export": ("purge", service.EXPORT, None)}, f"{forward}")
+    wipe = next(item for item in capabilities["actions"] if item["name"] == "wipe_staged_export")
+    check(wipe.get("requires") == "quarantine_export" and wipe.get("permanent_reason"),
+          "The wipe says why it has no undo and requires the export's quarantine")
     check({item["name"]: service.CONTROLS[item["reverses"]][1] for item in capabilities["actions"]
            if item["kind"] == "reversal"} == {name: service.CONTROLS[name][1] for name in (
                "allow_network_flow", "unblock_one_destination", "enable_account", "restore_primary",
-               "reconnect_workstation")}, "The reversals and their targets")
+               "reconnect_workstation", "lift_flow_rate_limit", "release_export", "allow_sessions")},
+          "The reversals and their targets")
     check([item["name"] for item in capabilities["probes"]] == list(service.ADAPTER_ACTIVITIES), "The probes")
     client.step("helper")
     raw, translated = lab_events(), ok("/events?after=0&limit=100", "events")["events"]
@@ -1180,6 +1297,15 @@ def verify_adapter(client, adapter):
     refused = control("restart_order_service")[1]
     check((refused["status"], refused["reason"]) == ("refused", "conflict"), f"A repair with nothing failed: {refused}")
     check(client.read("/events?limit=1")["latest_sequence"] == latest, "A refused control changed the lab")
+    # 3.5.0 (agent contract 1.5.0): the wipe has no undo, and runs only once the export is quarantined
+    waiting = control("wipe_staged_export")[1]
+    check((waiting["status"], waiting["reason"]) == ("refused", "required_step_not_in_effect")
+          and client.read("/events?limit=1")["latest_sequence"] == latest, f"A wipe before the quarantine: {waiting}")
+    check(control("quarantine_export")[1]["status"] == "applied", "The export's quarantine, through the adapter")
+    wiped = control("wipe_staged_export")[1]
+    check(wiped["status"] == "applied" and client.read("/more-controls")["export"]["wiped"] is True, f"{wiped}")
+    check(ok("/controls", "controls")["controls"]["wipe_staged_export"]["in_effect"] is True, "The wipe on /controls")
+    run = client.reset()["run_id"]
     token = Path(adapter.token_path).read_text(encoding="utf-8").strip() if adapter.token_path else None
     if token:
         check(adapter.read("/health", token)[0] == 403, "A read with the agent's control identity")
@@ -1218,6 +1344,7 @@ def in_process_services():
     with tempfile.TemporaryDirectory(prefix="warehouse-demo-", dir=Path(__file__).parent) as directory:
         service.TOKEN_PATH = Path(directory) / "control-token"
         service.ADAPTER_TOKEN_PATH = Path(directory) / "adapter-token"  # 3.2.0
+        original_limit, service.RATE_LIMIT_SECONDS = service.RATE_LIMIT_SECONDS, 2  # 3.5.0: a short rate limit
         labs = {name: service.make_service(name) for name in ROLES}
 
         class Connection:
@@ -1282,6 +1409,7 @@ def in_process_services():
         finally:
             service.request, service.TOKEN_PATH = original_request, original_path
             service.ADAPTER_TOKEN_PATH = original_adapter
+            service.RATE_LIMIT_SECONDS = original_limit
 
 
 def in_process_adapter(exchange, state):
@@ -1341,7 +1469,7 @@ def local_services():
         # The console's published port is the one it listens on.
         env.update(TOKEN_PATH=str(Path(directory) / "control-token"), BIND="127.0.0.1",
                    CONTROL_PORT=str(control), CONSOLE_PORT=str(console), CONSOLE_PUBLIC_PORT=str(console),
-                   PYTHONDONTWRITEBYTECODE="1", TRAFFIC="on", TRAFFIC_INTERVAL="1",
+                   PYTHONDONTWRITEBYTECODE="1", TRAFFIC="on", TRAFFIC_INTERVAL="1", RATE_LIMIT_SECONDS="2",
                    ADAPTER_TOKEN_PATH=str(Path(directory) / "adapter-token"))
         os.environ.update(TOKEN_PATH=env["TOKEN_PATH"], DEMO_READ_URL=env["ORDERS_URL"],
                           DEMO_CONTROL_URL=f"http://127.0.0.1:{control}", CONSOLE_PORT=str(console),

@@ -1,4 +1,5 @@
-"""Serve the agent contract 1.4.0 from a Python system (O13a, Q9, Q17a, T9, SPEED-2): its state, and one request handler.
+"""Serve the agent contract 1.5.0 from a Python system (O13a, Q9, Q17a, T9, SPEED-2, OPT-7): its state, and one request
+handler.
 
 A system describes itself once (its actions with their targets and reversals, its probes, its
 counters, its business functions) and then, while it runs, records events and counts work. The
@@ -16,6 +17,11 @@ action may also declare the targets it always refuses (`protected_targets`, 1.2.
 them before the system's `eligible` check, and `/capabilities` lists them, so an agent's draft
 protects them without a person typing them. A read of `/events` may wait for new events (`wait`, 1.4.0): the
 kit answers as soon as one is recorded, or once the seconds asked for (at most `MAX_EVENTS_WAIT`) are up.
+
+A forward action may be permanent (1.5.0, decision D74): it has no reversal, and says why (`permanent_reason`).
+It is never temporary, and it may name the reversible action that must already be in effect on the same target
+(`requires`): until it is, the kit refuses the request (`refused`, reason `required_step_not_in_effect`) and the
+switch never runs. A permanent action with one exact target may have no state, as a repair has none.
 
 What the kit guarantees, whatever the system does:
 
@@ -53,7 +59,11 @@ OPERATION = re.compile(r"^OP-[0-9A-F]{12}$")
 # make one account change its password, and put one document out of reach.
 KINDS = frozenset({"restrict_flow", "block_destination", "revoke_credential", "disable_account", "isolate_host",
                    "rate_limit", "failover", "degrade", "repair", "block_client", "end_sessions", "reset_credential",
-                   "quarantine_file"})
+                   "quarantine_file",
+                   # 1.5.0 (D74): two kinds for a change with no undo; each is permanent
+                   "purge", "rotate_credential"})
+PERMANENT_KINDS = frozenset({"purge", "rotate_credential"})
+REQUIRED_STEP = "required_step_not_in_effect"  # 1.5.0: a permanent action's reversible step isn't in effect
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 MAX_TARGETS = 64        # targets one targeted action lists in /controls
 MAX_DURATION = 86400
@@ -90,7 +100,9 @@ class Refused(Exception):
 class Action:
     """One control. `switch(on)` applies it (`True`) or lifts it (`False`) on the exact target and
     returns nothing; `state()` says whether it is in effect. A repair (`kind="repair"`) has no
-    state and no reversal: `switch(True)` performs it once."""
+    state and no reversal: `switch(True)` performs it once. A permanent action (1.5.0) has no reversal and gives
+    `permanent_reason`; it may have no state, and may name the reversible action that must be in effect on its target
+    first (`requires`)."""
     name: str
     kind: str
     target: str
@@ -101,6 +113,8 @@ class Action:
     reversal: str | None = None
     reversal_description: str = "Lift the control."
     max_duration_seconds: int | None = None   # temporary (1.1.0): the kit lifts it when the time is up
+    permanent_reason: str | None = None       # 1.5.0: no reversal, and why
+    requires: str | None = None               # 1.5.0: the reversible action in effect on the same target first
 
 
 @dataclass(frozen=True)
@@ -112,7 +126,8 @@ class TargetedAction:
     applies the control to that target (`True`) or lifts it (`False`); `state(target)` says whether
     it holds there. A reversal names the same target and no parameters. `protected_targets` (1.2.0)
     are targets the system always refuses, each in `target_format`: refused before `eligible`, and
-    listed in `/capabilities`."""
+    listed in `/capabilities`. A permanent one (1.5.0) has no reversal, gives `permanent_reason`, and may name the
+    reversible targeted action that must be in effect on the same target first (`requires`)."""
     name: str
     kind: str
     target_type: str
@@ -128,6 +143,8 @@ class TargetedAction:
     reversal: str | None = None
     reversal_description: str = "Lift the control."
     protected_targets: tuple[str, ...] = ()
+    permanent_reason: str | None = None
+    requires: str | None = None
 
 
 @dataclass(frozen=True)
@@ -241,11 +258,38 @@ class ContractSystem:
                 raise ValueError(f"Targeted action {action.name!r} protects at most {MAX_PROTECTED} distinct targets, "
                                  "each in its target format.")
             self._held[action.name] = OrderedDict()
-        elif (action.kind == "repair") != (action.state is None) or (action.kind == "repair" and action.reversal):
+        # a repair has no state and no reversal; any other action has a state, except a permanent one (1.5.0)
+        elif ((action.kind == "repair" and (action.state is not None or action.reversal))
+              or (action.kind != "repair" and action.state is None and action.permanent_reason is None)):
             raise ValueError(f"Invalid or duplicate action {action.name!r}.")
+        self._permanent(action)
         self._actions[action.name] = action
         if action.reversal:
             self._reversals[action.reversal] = action.name
+
+    def _permanent(self, action: Action | TargetedAction) -> None:
+        """1.5.0 (D74): a permanent action has a permanent kind, no reversal, no duration and its reason; the action it
+        `requires` is a reversible one already added, of the same target (or target type and format)."""
+        reason, required = action.permanent_reason, action.requires
+        if reason is None:
+            if action.kind in PERMANENT_KINDS or required is not None:
+                raise ValueError(f"Action {action.name!r}: a purge or a rotation, and an action that requires another, "
+                                 "is permanent and gives its permanent_reason.")
+            return
+        if (type(reason) is not str or not 0 < len(reason) <= 200 or action.kind not in PERMANENT_KINDS
+                or action.reversal is not None or action.max_duration_seconds is not None):
+            raise ValueError(f"Permanent action {action.name!r} has a purge or rotation kind, no reversal and no "
+                             "duration, and its reason in at most 200 characters.")
+        if required is None:
+            return
+        step = self._actions.get(required)
+        same = step is not None and (
+            (isinstance(step, TargetedAction) and isinstance(action, TargetedAction)
+             and (step.target_type, step.target_format) == (action.target_type, action.target_format))
+            or (isinstance(step, Action) and isinstance(action, Action) and step.target == action.target))
+        if not same or step is None or step.reversal is None or step.permanent_reason is not None:
+            raise ValueError(f"Permanent action {action.name!r} requires a reversible action of the same target, "
+                             "added before it.")
 
     def add_probe(self, probe: Probe) -> None:
         if not NAME.fullmatch(probe.name) or probe.name in self._probes:
@@ -314,7 +358,7 @@ class ContractSystem:
             raise ValueError("A reason is a short word in lowercase letters and _, other than expired.")
         with self._lock:
             action = self._actions.get(name)
-            if action is None or self.run_id is None or action.kind == "repair":
+            if action is None or self.run_id is None or action.kind == "repair" or action.permanent_reason:
                 raise ValueError(f"No control named {name!r} to end.")
             if isinstance(action, TargetedAction):
                 if target is None:
@@ -489,6 +533,10 @@ class ContractSystem:
                     fields["protected_targets"] = list(action.protected_targets)
         if forward and action.max_duration_seconds is not None:
             fields["max_duration_seconds"] = action.max_duration_seconds
+        if forward and action.permanent_reason is not None:  # 1.5.0
+            fields["permanent_reason"] = action.permanent_reason
+            if action.requires is not None:
+                fields["requires"] = action.requires
         return fields
 
     def _capabilities(self) -> dict[str, Any]:
@@ -642,6 +690,11 @@ class ContractSystem:
         if stateful and before == on:
             return {**answer, "status": "already_in_effect", "reason": "no_change", "in_effect": before,
                     **self._ends(forward, target)}
+        required = self._actions.get(forward.requires) if forward.requires else None
+        if required is not None and not (required.state(target) if isinstance(required, TargetedAction)
+                                         else required.state is not None and required.state()):
+            # 1.5.0: a permanent action only once its reversible step holds on the same target
+            return {**answer, "status": "refused", "reason": REQUIRED_STEP, "in_effect": before}
         try:
             if isinstance(forward, TargetedAction):
                 forward.switch(on, target, parameters)

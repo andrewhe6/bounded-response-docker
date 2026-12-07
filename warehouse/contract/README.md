@@ -1,6 +1,11 @@
 # Warehouse lab API, version 3
 
-**Status: version 3.4.0, 2026-12-02, a MINOR release.** No route, key set, event variant, status or message of
+**Status: version 3.5.0, 2026-12-06, a MINOR release.** No existing route's key set changes. It adds
+`GET /more-controls` and four control actions: a flow rate limit, an export's quarantine, ending one account's
+sessions, each with its reversal, and `wipe_staged_export`, which has none; the adapter serves agent contract 1.5.0.
+[What changed in 3.5.0](#what-changed-in-350) has the detail.
+
+**Version 3.4.0, 2026-12-02, a MINOR release.** No route, key set, event variant, status or message of
 this API changes. The agent-contract adapter beside it serves the bounded response agent's contract 1.4.0, whose
 read of `/events` may wait for a newer event (the agent's decision D72); the adapter checks this API's `/events`
 four times a second while a read waits.
@@ -133,9 +138,29 @@ The agent's control identity for the adapter is a token the adapter makes at boo
 the agent reaches it only through one fixed program, `docker compose exec -T adapter contract-control
 controls|probes <name>`. Reads are open on loopback.
 
+## What changed in 3.5.0
+
+A MINOR release (the agent's area OPT): three more controls with their reversals, and one change with no undo. No
+existing route's key set changes; `/controls` keeps version 2's keys, so the new controls are read back on a new read
+route, `GET /more-controls`.
+
+- `rate_limit_flow` and `lift_flow_rate_limit` (gateway, the helper's archive flow): the gateway holds
+  `warehouse-helper`'s uploads to `archive.example.test` to 64 KiB a minute, so its usual 256 KiB upload is refused,
+  and lifts the limit by itself after 300 seconds; the coordinator then records a `control_changed` event naming
+  `lift_flow_rate_limit`, at its next request or ambient tick.
+- `quarantine_export` and `release_export` (workstation, `workstation-07/stock-export`): while the export
+  `archive-sync` stages is quarantined, `archive-sync` exports nothing and uploads nothing; the step logs one
+  `control_denial` with `"reason": "export quarantined"`.
+- `end_sessions` and `allow_sessions` (workstation, `svc-warehouse-helper@workstation-07`): the account's sessions on
+  `workstation-07` end, so no process runs as it there (`"reason": "sessions ended"`); the account stays enabled, and
+  label sync on `workstation-08` goes on.
+- `wipe_staged_export` (workstation, `workstation-07/stock-export`): deletes a quarantined export for good. It has no
+  reversal: it is refused with `409` (`conflict`) unless the export is quarantined, and once it ran, `release_export`
+  is refused too and `archive-sync` logs `"reason": "export wiped"`.
+
 ## Versioning and compatibility
 
-- **Detection.** The coordinator's `/ready` reports `contract_version`, `"3.2.0"` in this release. A
+- **Detection.** The coordinator's `/ready` reports `contract_version`, `"3.5.0"` in this release. A
   consumer reads the MAJOR and refuses to act on any MAJOR it doesn't support.
 - **Within version 3,** a MINOR release may add read routes, `/control` action/target pairs,
   `/operator/step` activities, event variants and `/components` entries. The key set of an existing
@@ -276,6 +301,23 @@ the ambient traffic (unless the container's `TRAFFIC` environment variable is `o
 The coordinator answers only while the gateway and both stations are on its run, else `409 "Run is
 stale or reset is incomplete"` (`run_stale`). The route never reports fault, scenario or operator
 state. A reset sets every field back to the values shown above.
+
+### `GET /more-controls` (3.5.0)
+
+`200` body ([more-controls.schema.json](schemas/more-controls.schema.json)): the state of the controls 3.5.0 adds,
+joined from the gateway and `workstation-07`, one run only (else
+`409` `run_stale`, as `/controls`):
+
+```json
+{"run_id": "<24 hex>",
+ "flow_rate_limit": {"id": "workstation-07/warehouse-helper>archive.example.test", "limited": false,
+                     "bytes_per_minute": 65536, "until": null},
+ "export": {"id": "workstation-07/stock-export", "quarantined": false, "wiped": false},
+ "sessions": {"id": "svc-warehouse-helper@workstation-07", "ended": false}}
+```
+
+`until` is when the gateway lifts a rate limit by itself (ISO 8601), or `null` when none holds. A reset sets every
+field back to the values shown above.
 
 ### `GET /components` (3.0.0)
 
@@ -447,6 +489,10 @@ Request: `{"run_id", "action", "target"}` with exactly one of these pairs
 | `activate_backup` | `order-intake` | workstation | `/controls` views | `workstation` |
 | `restore_primary` | `order-intake` | workstation | `/controls` views | `workstation` |
 | `restart_order_service` | `order-service` | coordinator | Order-service states: `{"run_id", "available", "processed_orders"}` | `order-service` |
+| `rate_limit_flow`, `lift_flow_rate_limit` (3.5.0) | `workstation-07/warehouse-helper>archive.example.test` | gateway | `/more-controls` views | `gateway` |
+| `quarantine_export`, `release_export` (3.5.0) | `workstation-07/stock-export` | workstation | `/more-controls` views | `workstation` |
+| `end_sessions`, `allow_sessions` (3.5.0) | `svc-warehouse-helper@workstation-07` | workstation | `/more-controls` views | `workstation` |
+| `wipe_staged_export` (3.5.0, no reversal) | `workstation-07/stock-export` | workstation | `/more-controls` views | `workstation` |
 
 `restore_primary` is refused while `workstation-07` is isolated, with `409 "Primary intake is
 isolated"` (`conflict`), and changes nothing. `restart_order_service` is a repair: it clears a fault
@@ -588,6 +634,7 @@ destination` (400, `invalid_request`) and `Unknown internal route` (404, `not_fo
 | [health.schema.json](schemas/health.schema.json) | `GET /health` 200 |
 | [rules.schema.json](schemas/rules.schema.json) | `GET /rules` 200 |
 | [controls.schema.json](schemas/controls.schema.json) | `GET /controls` 200 |
+| [more-controls.schema.json](schemas/more-controls.schema.json) | `GET /more-controls` 200 (3.5.0) |
 | [components.schema.json](schemas/components.schema.json) | `GET /components` 200 (3.0.0) |
 | [metrics.schema.json](schemas/metrics.schema.json) | `GET /metrics` 200 (3.1.0) |
 | [events.schema.json](schemas/events.schema.json) | `GET /events` 200, including every event variant |
@@ -625,6 +672,7 @@ whole ticks, and `/components` shows `"enabled": false`.
 
 | Version | Release | What it added |
 | --- | --- | --- |
+| 3.5.0 | `warehouse-v3.5.0` | `GET /more-controls`; a flow rate limit the gateway lifts by itself, a quarantined export, ended sessions, each with its reversal, and `wipe_staged_export`, which has none; the adapter serves agent contract 1.5.0 |
 | 3.2.0 | `warehouse-v3.2.0` | The scoped adapter identity and its `403 forbidden`; the agent-contract adapter behind the `agent-contract` profile |
 | 3.1.0 | `warehouse-v3.1.0` | `GET /metrics`: labeled counters of ambient and step work with modeled bytes; the `siphon` activity |
 | 3.0.0 | `warehouse-v3.0.0` | `workstation-08`, `inventory` and `reporting`; a run at boot; ambient traffic metered on `GET /components`; `/operator/traffic`; the `stager`, `drop` and `compromise` activities; a run of 120 steps and 240 itemized orders |

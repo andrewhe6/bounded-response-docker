@@ -3,6 +3,26 @@
 Releases are tagged `warehouse-vMAJOR.MINOR.PATCH`. A breaking change to the API
 in [contract/](contract/README.md) bumps MAJOR.
 
+## warehouse-v3.5.0 (2026-12-06)
+
+A MINOR release for the agent's area OPT (tasks OPT-2a and OPT-7, its decisions D74 and D81): three more controls
+with their reversals, one change with no undo, and the adapter on agent contract 1.5.0. No existing route, key set,
+event variant, status or message changes: the new controls are read back on a new route, `GET /more-controls`;
+`/ready` reports `"contract_version": "3.5.0"`.
+
+- **Added** `rate_limit_flow` on `workstation-07/warehouse-helper>archive.example.test` (reversal
+  `lift_flow_rate_limit`): for five minutes (`RATE_LIMIT_SECONDS`, at most 300) the gateway holds the helper's
+  uploads to 64 KiB a minute and lifts the limit itself, with a `control_changed` event from the coordinator.
+- **Added** `quarantine_export` on `workstation-07/stock-export` (reversal `release_export`), and
+  `end_sessions` on `svc-warehouse-helper@workstation-07` (reversal `allow_sessions`).
+- **Added** `wipe_staged_export` on `workstation-07/stock-export`: deletes the quarantined export for good. It has
+  no reversal, and answers `409 conflict` unless the export is quarantined and not yet wiped.
+- **Added** `GET /more-controls` (its schema in `contract/schemas/more-controls.schema.json`), the console's view
+  of it, and `verify.py`'s group for the new controls in all three modes.
+- **Changed** the adapter to agent contract 1.5.0 (the vendored `contract_kit`): the four new actions, the wipe
+  with its `permanent_reason` and `requires` (`quarantine_export`, refused with `required_step_not_in_effect` until
+  it holds) and its state in `/controls`.
+
 ## warehouse-v3.4.0 (2026-12-02)
 
 A MINOR release for the agent's task SPEED-2 (its decision D72): the agent-contract adapter serves agent
