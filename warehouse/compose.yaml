@@ -41,6 +41,11 @@ services:
     ports: ["127.0.0.1:8765:8000", "127.0.0.1:8766:8001", "127.0.0.1:${LAB_CONSOLE_PORT:-8767}:8002"]
   workstation:
     <<: *common
+    # 3.5.0: the bounded response agent's container-level controls (its decision D80) may disconnect this
+    # service from `operations` and connect it again, pause and unpause it, or restart it, each only after
+    # a person approves it, through fixed docker commands on this computer's engine. No other service opts in.
+    labels:
+      bounded-response.container: "control"
     environment:
       ROLE: workstation
       ORDERS_URL: http://orders:8000

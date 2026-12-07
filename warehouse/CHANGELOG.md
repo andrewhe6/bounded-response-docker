@@ -17,6 +17,9 @@ event variant, status or message changes: the new controls are read back on a ne
   `end_sessions` on `svc-warehouse-helper@workstation-07` (reversal `allow_sessions`).
 - **Added** `wipe_staged_export` on `workstation-07/stock-export`: deletes the quarantined export for good. It has
   no reversal, and answers `409 conflict` unless the export is quarantined and not yet wiped.
+- **Added** the label `bounded-response.container: control` on the `workstation` service: the agent's
+  container-level controls (its decision D80, task OPT-3) may disconnect it from `operations`, pause it or restart
+  it, each only after a person approves it. No other service opts in, and nothing in the lab runs them.
 - **Added** `GET /more-controls` (its schema in `contract/schemas/more-controls.schema.json`), the console's view
   of it, and `verify.py`'s group for the new controls in all three modes.
 - **Changed** the adapter to agent contract 1.5.0 (the vendored `contract_kit`): the four new actions, the wipe

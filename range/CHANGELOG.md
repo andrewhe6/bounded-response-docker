@@ -10,6 +10,9 @@ A MINOR release for the agent's task OPT-7 (its decision D74): agent contract 1.
   reversal, each with its `permanent_reason` and the targets it never takes. A purged file is refused for good
   (`purged`); a rotated key works only for its owning app from its own address (`rotated`); a purged account's
   remembered sign-ins are refused (`purged`), and it signs in with its password.
+- **Added** the label `bounded-response.container: control` on the `range` service: the agent's container-level
+  controls (its decision D80, task OPT-3) may restart it after a person approves it. Its manifest offers no pause or
+  disconnect, which would cut off the range's own contract.
 - `verify.py` checks them in all three modes.
 
 ## range-v1.1.0 (2026-12-02)
