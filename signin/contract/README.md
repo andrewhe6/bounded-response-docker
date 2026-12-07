@@ -1,6 +1,6 @@
 # The sign-in app's contract
 
-The app (1.2.0) serves the bounded response agent's contract 1.4.0 (`docs/contracts/agent-contract-v1/` in
+The app (1.3.0) serves the bounded response agent's contract 1.5.0 (`docs/contracts/agent-contract-v1/` in
 the agent repository) through its vendored `contract_kit` (see `../contract_kit/SOURCE.json`), on
 one listener at `127.0.0.1:8780`: reads under the read identity when one is provisioned, controls
 under the control identity.
@@ -8,7 +8,8 @@ under the control identity.
 - System `signin`, event prefix `sgn`, business unit `sign_ins`, one business function `sign-in`.
 - Events: `login` (the contract's standard event: `user`, `address`, `method`, and a `reason` when
   refused: `bad_credentials`, `disabled`, `limited`, and since 1.1.0 `blocked`, `held` or
-  `reset_required`), `credential_change` (1.1.0: `user`, `address`; allowed or denied) and `control_changed`.
+  `reset_required`, and since 1.3.0 `unknown_token` for a refresh token the app doesn't hold; `method` is `password`,
+  or since 1.3.0 `refresh` for `POST /refresh`), `credential_change` (1.1.0: `user`, `address`; allowed or denied) and `control_changed`.
 - Counters: `logins` by `outcome`.
 - Controls, each with a target the request names:
   - `rate_limit_logins` (kind `rate_limit`): target type `client`, format `ip_address`; parameter
@@ -27,4 +28,9 @@ under the control identity.
     password is refused until a new one is set (`POST /password`), when the app ends the control itself
     with a `control_changed` event whose reason is `credentials_changed`. Reversal `cancel_reset`. Never
     `admin`.
+  - `purge_sessions` (kind `purge`, 1.3.0, agent contract 1.5.0): target type `account`; forgets every refresh
+    token of the account for good (a sign-in that works answers one beside its session; `POST /refresh` turns it
+    into a new session), so it signs in again with its password. No reversal: its `permanent_reason` says why.
+    It `requires` `end_sessions` in effect on the same account, and is refused (`required_step_not_in_effect`)
+    until then. Never `admin`.
 - No probes: a control is verified by `/controls`, which lists each target an action holds.

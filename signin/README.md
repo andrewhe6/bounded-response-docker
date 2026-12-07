@@ -3,8 +3,8 @@
 A small web app with synthetic accounts, for the bounded response agent's plan revision 9 (its
 demo of attaching "like USB-C"). People sign in with a name and a password and get a session; every
 attempt is the agent contract's standard `login` event, and a new password a `credential_change` event. The
-app serves the agent contract 1.4.0 natively through its vendored `contract_kit`, with five controls whose
-target the request names; each declares the targets it refuses (`protected_targets` in `/capabilities`,
+app serves the agent contract 1.5.0 natively through its vendored `contract_kit`, with five controls and one
+change with no undo whose target the request names; each declares the targets it refuses (`protected_targets` in `/capabilities`,
 contract 1.2.0), so the agent's draft protects them without anyone typing them:
 
 | Control | What it does | Reversal | The app refuses |
@@ -14,6 +14,7 @@ contract 1.2.0), so the agent's draft protects them without anyone typing them:
 | `block_client` (1.1.0) | Refuses every request from one client for a while (at most an hour), lifted by the app | `unblock_client` | the health checker |
 | `end_sessions` (1.1.0) | Ends one account's sessions and holds its sign-ins for a while (at most 15 minutes) | `lift_session_hold` | the `admin` account |
 | `reset_credential` (1.1.0) | The account must set a new password before it signs in again; the app ends the control itself once it does | `cancel_reset` | the `admin` account |
+| `purge_sessions` (1.3.0) | Forgets every refresh token of one account for good, so it signs in again with its password; only while `end_sessions` holds on it | none: permanent | the `admin` account |
 
 Accounts: `alice`, `bob`, `carol`, `dana` and `admin`, each with the password `<name>-pass`.
 Everything is synthetic: client addresses come from the documentation range `198.51.100.0/24`,
