@@ -54,6 +54,17 @@ PROBED = ("admin", "backup", "config", "export", "old", "private", "tmp", "uploa
           "dump", "logs", "test", "dev", "staging", "internal", "restricted", "drafts", "debug", "console", "archive",
           "hr/all", "finance/all")
 NEW_VARIANTS = ("tainted-upload", "path-probe")
+# 1.3.0 (OPT-2b): the partner uploads rate-limited for a few minutes, one document's share link suspended, their two
+# probes, and the link-leak variant.
+PARTNER_FLOW, LIMIT_BYTES, LIMIT_SECONDS = "sync-worker>partner.example.test", 32768, 300
+MORE = {"rate_limit_partner_sync": ("rate_limit", PARTNER_FLOW, "lift_partner_sync_limit", 1),
+        "suspend_share_link": ("revoke_credential", "one uploaded document, named in the request", "restore_share_link", 1)}
+# 1.3.0 (agent contract 1.5.0, decision D74): two changes with no undo, each after its reversible step.
+PERMANENT = {"purge_quarantined_file": ("purge", "quarantine_document"),
+             "rotate_key": ("rotate_credential", "revoke_reporting_key")}
+MORE_NAMES = {*MORE, *(reversal for _kind, _aim, reversal, _rank in MORE.values()), *PERMANENT}
+MORE_PROBES = ("partner_burst", "link_read")
+LEAKED = "roadmap-2027.pdf"
 COUNTERS = [{"series": "documents_read", "labels": ["key", "outcome"], "unit": "documents"},
             {"series": "documents_written", "labels": ["key", "operation", "outcome"], "unit": "documents"},
             {"series": "upload_bytes", "labels": ["host", "process", "destination", "outcome"], "unit": "bytes"}]
@@ -552,7 +563,7 @@ def check_ready(target):
     ready = target.ok("/ready", "ready")
     check(set(ready) == READY_KEYS, f"/ready keys {sorted(ready)}")
     check((ready["contract"], ready["contract_version"], ready["system"], ready["ready"]) ==
-          ("agent-contract", "1.4.0", "portal", True), f"/ready {ready}")
+          ("agent-contract", "1.5.0", "portal", True), f"/ready {ready}")
     newest = target.ok("/events?after=0&limit=1", "events")["latest_sequence"]
     began = time.monotonic()
     waited = target.ok(f"/events?after={newest}&limit=1&wait=1", "events")  # 1.2.0: contract 1.4.0's waiting read
@@ -563,7 +574,7 @@ def check_ready(target):
     check(ready["read_identity"] == ("bearer" if target.identities == "provisioned" else "none"), "read identity")
     capabilities = target.ok("/capabilities", "capabilities")
     actions = [(item["name"], item["kind"], item["target"], item["reversal"], item["reverses"], item["disruption"])
-               for item in capabilities["actions"] if item["name"] not in (TARGETED[0], TARGETED[4])]
+               for item in capabilities["actions"] if item["name"] not in (TARGETED[0], TARGETED[4], *MORE_NAMES)]
     targeted = {item["name"]: item for item in capabilities["actions"]}
     quarantine = targeted.get(TARGETED[0], {})
     check((quarantine.get("kind"), quarantine.get("target_type"), quarantine.get("target_format"),
@@ -573,7 +584,7 @@ def check_ready(target):
     expected = ([(name, kind, aim, reversal, None, rank) for name, kind, aim, reversal, rank in ACTIONS]
                 + [(reversal, "reversal", aim, None, name, 0) for name, _kind, aim, reversal, _rank in ACTIONS])
     check(actions == expected, f"actions {actions}")
-    check([item["name"] for item in capabilities["probes"]] == list(PROBES), "probes")
+    check([item["name"] for item in capabilities["probes"]] == [*PROBES, *MORE_PROBES], "probes")
     check(capabilities["event_types"] == EVENT_TYPES, f"event types {capabilities['event_types']}")
     check(capabilities["counters"] == COUNTERS, "counters")
     check([item["id"] for item in capabilities["functions"]] == FUNCTIONS, "functions")
@@ -587,7 +598,8 @@ def check_ready(target):
     check(health["healthy"] is True and health["mission"] == {"requirement": REQUIREMENT, "met": True}, "mission")
     check(health["services"] == {"portal-api": {"available": True}, "sync-worker": {"available": True}}, "services")
     check(health["business"]["unit"] == "documents" and health["telemetry"]["healthy"] is True, "business, telemetry")
-    check({name: entry["target"] for name, entry in answers[2]["controls"].items() if name != TARGETED[0]} ==
+    check({name: entry["target"] for name, entry in answers[2]["controls"].items()
+           if name != TARGETED[0] and name not in MORE_NAMES} ==
           {name: aim for name, (aim, _reversal) in FORWARD.items()}
           and answers[2]["controls"][TARGETED[0]]["targets"] == [], "controls and their targets")
     print("PASS: /ready, /capabilities (four actions with exact targets and reversals, the quarantine of one named "
@@ -764,6 +776,106 @@ def check_quarantine(target):
           "a released document is used again")
     print("PASS: the quarantine takes one uploaded document, refuses every use of it, is idempotent, and is "
           "released; a document never uploaded is refused")
+
+
+def leak_events(suspended=False):
+    """1.3.0's link-leak: key-ana's upload from her workstation, then four reads from outside through its share link."""
+    reason = ("denied", "link_suspended") if suspended else ()
+    return ([access("key-ana", "ana", "upload", "projects", 1, "ws-ana", document=LEAKED)]
+            + [access("key-ana", "ana", "read", "projects", 1, "203.0.113.88", *reason, document=LEAKED)] * 4)
+
+
+def check_more_controls(target):
+    """1.3.0 (OPT-2b): the rate limit on the partner uploads, temporary and lifted by the portal when its time is up,
+    and the suspension of one document's share link, which leaves staff reading it."""
+    run = target.fresh()
+    capabilities = {item["name"]: item for item in target.ok("/capabilities", "capabilities")["actions"]}
+    for name, (kind, aim, reversal, rank) in MORE.items():
+        item = capabilities.get(name, {})
+        check((item.get("kind"), item.get("target"), item.get("reversal"), item.get("disruption")) ==
+              (kind, aim, reversal, rank) and capabilities.get(reversal, {}).get("reverses") == name, f"{name}: {item}")
+    check(capabilities["rate_limit_partner_sync"].get("max_duration_seconds") == LIMIT_SECONDS
+          and capabilities["suspend_share_link"].get("target_type") == "document", "the 1.3.0 capabilities")
+    check(target.probe("partner_burst", run)["outcome"] == "allowed", "a burst with no rate limit")
+    request = {"operation_id": new_op(), "run_id": run, "target": PARTNER_FLOW, "duration_seconds": 2}
+    status, answer = target.post("/controls/rate_limit_partner_sync", request)
+    check(status == 200 and (answer["status"], answer["in_effect"]) == ("applied", True) and answer["expires_at"],
+          f"the rate limit: {status} {answer}")
+    burst = target.probe("partner_burst", run)
+    events = {event["event_id"]: event for event in target.events()}
+    check(burst["outcome"] == "denied" and shape(events[burst["event_ids"][0]]) ==
+          upload("partner-sync", "probe", 1, LIMIT_BYTES + 1, "denied", "rate_limited", probe=True),
+          f"a burst past the limit: {burst}")
+    check(target.probe("partner_sync", run)["outcome"] == "allowed", "the partner sync goes on under the limit")
+    no_duration = target.post("/controls/rate_limit_partner_sync",
+                              {"operation_id": new_op(), "run_id": run, "target": PARTNER_FLOW})
+    check(no_duration[0] == 422, f"a rate limit without its duration: {no_duration}")
+    time.sleep(2.5)
+    held = target.ok("/controls", "controls")["controls"]["rate_limit_partner_sync"]
+    lifted = target.events()[-1]
+    check(held["in_effect"] is False and shape(lifted)[3].get("reason") == "expired"
+          and shape(lifted)[3]["action"] == "rate_limit_partner_sync", f"the limit lifts itself: {held} {lifted}")
+    check(target.probe("partner_burst", run)["outcome"] == "allowed", "a burst once the limit lifted")
+    run = target.fresh()
+    result = target.operator("/operator/attack", {"variant": "link-leak"})
+    check(result == {"run_id": run, "events": {"after": 0, "last": 5}, "new_run": None}, f"link-leak: {result}")
+    check([shape(event) for event in target.events()] == leak_events(), "link-leak's events")
+    missing = target.control("suspend_share_link", run, "never-uploaded.pdf")
+    check(missing[0] == 422 and missing[1]["error"] == "invalid_target", f"a document never uploaded: {missing[:2]}")
+    status, answer, request = target.control("suspend_share_link", run, LEAKED)
+    check(status == 200 and (answer["status"], answer["in_effect"], answer["target"]) == ("applied", True, LEAKED),
+          f"suspend_share_link: {answer}")
+    check(target.probe("link_read", run)["outcome"] == "denied", "the link_read probe under the suspension")
+    result = target.operator("/operator/attack", {"variant": "link-leak"})
+    check([shape(event) for event in target.events(result["events"]["after"])] == leak_events(suspended=True),
+          "a suspended link refuses every read through it")
+    check(target.probe("staff_upload", run)["outcome"] == "allowed", "staff work goes on")
+    status, back, _request = target.control("restore_share_link", run, LEAKED)
+    check(status == 200 and back["in_effect"] is False, f"restore_share_link: {back}")
+    check(target.probe("link_read", run)["outcome"] == "allowed", "the link_read probe once restored")
+    print("PASS: 1.3.0's rate limit on the partner uploads refuses a burst, lets the partner sync go on and lifts "
+          "itself; the share link of one uploaded document is suspended and restored, and staff work goes on")
+
+
+def check_permanent(target):
+    """1.3.0 (agent contract 1.5.0): each permanent action is refused until its reversible step holds, then applies
+    for good: a purged document stays refused once released, and key-reporting's old secret once restored."""
+    run = target.fresh()
+    capabilities = {item["name"]: item for item in target.ok("/capabilities", "capabilities")["actions"]}
+    for name, (kind, step) in PERMANENT.items():
+        item = capabilities.get(name, {})
+        check((item.get("kind"), item.get("reversal"), item.get("requires")) == (kind, None, step)
+              and item.get("permanent_reason"), f"{name}'s capability: {item}")
+    target.operator("/operator/attack", {"variant": "tainted-upload"})
+    latest = target.latest()
+    status, refused, _request = target.control("purge_quarantined_file", run, TAINTED)
+    check(status == 200 and (refused["status"], refused["reason"], refused["in_effect"])
+          == ("refused", "required_step_not_in_effect", False) and target.latest() == latest,
+          f"a purge before the quarantine: {refused}")
+    target.control(TARGETED[0], run, TAINTED)
+    status, purged, _request = target.control("purge_quarantined_file", run, TAINTED)
+    check(status == 200 and (purged["status"], purged["in_effect"]) == ("applied", True), f"the purge: {purged}")
+    target.control(TARGETED[4], run, TAINTED)
+    result = target.operator("/operator/attack", {"variant": "tainted-upload"})
+    check([shape(event)[2:] for event in target.events(result["events"]["after"])][1:] ==
+          [("denied", {**access("key-ben", "ben", "read", "shared", 1, "ws-ben", "denied", "purged",
+                                document=TAINTED)[3]})] * 2, "a purged document stays refused once released")
+    status, refused, _request = target.control("rotate_key", run, "key-reporting")
+    check(status == 200 and refused["status"] == "refused", f"a rotation before the revocation: {refused}")
+    target.apply("revoke_reporting_key")
+    status, rotated, _request = target.control("rotate_key", run, "key-reporting")
+    check(status == 200 and (rotated["status"], rotated["in_effect"]) == ("applied", True), f"the rotation: {rotated}")
+    target.apply("restore_reporting_key")
+    held = target.ok("/controls", "controls")["controls"]
+    check(held["rotate_key"]["in_effect"] is True and held["purge_quarantined_file"]["in_effect"] is True,
+          f"/controls: {held['rotate_key']}")
+    check(target.probe("reporting_read", run)["outcome"] == "allowed", "the report runner holds the new secret")
+    result = target.operator("/operator/attack", {"variant": "key-scrape"})
+    check({event["outcome"] for event in target.events(result["events"]["after"])} == {"denied"}
+          and {event["detail"]["reason"] for event in target.events(result["events"]["after"])} == {"key_rotated"},
+          "the old secret is refused for good")
+    print("PASS: 1.3.0's purge and rotation are refused until their reversible step holds, then apply for good: a "
+          "purged document and the old key stay refused once their step is lifted, and the report runner goes on")
 
 
 def check_routine_and_paging(target):
@@ -1020,6 +1132,8 @@ def verify(target, capture=False):
         check_attacks(target)
         check_new_variants(target)
         check_quarantine(target)
+        check_more_controls(target)
+        check_permanent(target)
         check_routine_and_paging(target)
         check_traffic(target)
         check_worker(target)

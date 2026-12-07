@@ -6,7 +6,7 @@ partner. Ambient traffic runs by itself from the moment the portal starts; an op
 attacks from the command line or the portal's console. It runs no agent and no model.
 
 It is the second system the bounded response agent connects to, and the first that serves the
-agent's own contract (**agent contract 1.4.0**, since 1.2.0; 1.3.0 since 1.1.0) natively, through a vendored copy of the agent's
+agent's own contract (**agent contract 1.5.0**, since 1.3.0; 1.4.0 since 1.2.0; 1.3.0 since 1.1.0) natively, through a vendored copy of the agent's
 `contract_kit`: the agent reaches it with its generic contract connector and a reviewed manifest,
 with no code written for the portal. Python standard library only; synthetic data only.
 

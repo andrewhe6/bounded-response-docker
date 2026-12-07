@@ -28,26 +28,45 @@ import net
 from contract_kit.listener import serve
 from contract_kit.system import Action, ContractSystem, Health, Probe, TargetedAction
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SYSTEM, PREFIX, RETAINED = "portal", "prt", 1024
 API, WORKER = "portal-api", "sync-worker"
 DESTINATION = "partner.example.test"
 SYNC, HELPER, EXPORT = "partner-sync", "share-helper", "doc-export"
 FLOW = f"{WORKER}/{HELPER}>{DESTINATION}"
+# 1.3.0: every upload the sync worker sends the partner, which a rate limit caps for at most five minutes
+PARTNER_FLOW = f"{WORKER}>{DESTINATION}"
+LIMIT_BYTES, LIMIT_SECONDS = 32768, 300  # bytes a minute while the partner uploads are rate-limited
 SYNC_ACCOUNT = "svc-sync"
 REPORTING = "key-reporting"
 KEYS = {"key-ana": "ana", "key-ben": "ben", "key-cyd": "cyd", REPORTING: "svc-reporting"}
 FOLDERS = {"shared": 12, "reports": 20, "projects": 30, "hr": 15, "finance": 15}
 REQUIREMENT = "Staff can read documents through the portal."
 SYNC_BYTES, ATTACK_BYTES, PROBE_BYTES = 4096, 8192, 64
+BURST_BYTES = LIMIT_BYTES + 1  # 1.3.0: the partner_burst probe
+LINK_CLIENT = "partner-link"   # 1.3.0: who reads a document through its share link in the link_read probe
+KEY_OF_LINK = "key-ana"         # a share link carries the uploader's grant; the probe reads with key-ana's
 PROBE_CLIENT = "portal-probe"
+# 1.3.0: once key-reporting is rotated, only the report runner holds the new secret (the ambient reports, the routine's
+# report-runner and a probe)
+RUNNER = (None, "report-runner", PROBE_CLIENT)
 ROOM = 900  # an attack or routine step starts a new run first when the run holds more events than this
 DEPLOYMENT = re.compile(r"^portal-[0-9a-f]{8}$")
+
+
+class RateLimited(Exception):
+    """1.3.0: an upload past the rate-limited minute's allowance."""
+
+
+def staff(client):
+    """1.3.0: a read from a staff workstation (`ws-...`), the portal's own work or a probe: never through a share link."""
+    return client is None or client == PROBE_CLIENT or str(client).startswith("ws-")
 
 # 1.1.0: an http_request event for each request a client sends for a path the portal doesn't serve.
 EVENT_TYPES = ["document_access", "sync_upload", "process_started", "health_condition", "http_request"]
 DOCUMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TAINTED = "q4-invoice.pdf.js"     # 1.1.0's tainted-upload: a script named like a report
+LEAKED = "roadmap-2027.pdf"       # 1.3.0's link-leak: a document read from outside through its share link
 PROBED = ("admin", "backup", "config", "export", "old", "private", "tmp", "upload", "api/v1", "api/users", "db",
           "dump", "logs", "test", "dev", "staging", "internal", "restricted", "drafts", "debug", "console", "archive",
           "hr/all", "finance/all")   # 1.1.0's path-probe: 24 paths the portal doesn't serve
@@ -71,6 +90,8 @@ ATTACKS = {
     # 1.1.0
     "tainted-upload": f"key-cyd, from 198.51.100.24, uploads {TAINTED} to shared, and key-ben opens it twice",
     "path-probe": "203.0.113.50 asks for 24 document paths the portal doesn't serve, within a minute",
+    # 1.3.0
+    "link-leak": f"key-ana uploads {LEAKED} to projects, and 203.0.113.88 reads it four times through its share link",
 }
 ROUTINE = "One round of ordinary work, logged: two reads, an upload, the scheduled reports and a partner sync"
 
@@ -207,6 +228,9 @@ class Portal:
             raise SystemExit(f"The portal can't serve the agent contract: {error}") from None
         self.restricted = self.blocked = self.read_only = self.revoked = False
         self.uploads, self.quarantined = {}, set()   # 1.1.0: named documents, and those out of reach
+        self.sync_limited, self.sent_minute = False, {}  # 1.3.0: the partner uploads' rate limit, bytes by minute
+        self.suspended = set()                          # 1.3.0: documents whose share link is suspended
+        self.purged, self.rotated = set(), False        # 1.3.0: documents deleted for good; the old key destroyed
         self.traffic_enabled, self.ticks = config.traffic, 0
         self.worker_up, self.business = False, 0
         self.folders = {}
@@ -237,6 +261,31 @@ class Portal:
                            self._quarantine, lambda name: name in self.quarantined,
                            eligible=lambda name: name in self.uploads, reversal="release_document",
                            reversal_description="Accept the document again."))
+        # 1.3.0 (OPT-2b): the partner uploads slowed for a few minutes, and one document's share link suspended.
+        add(Action("rate_limit_partner_sync", "rate_limit", PARTNER_FLOW,
+                   f"The sync worker sends the partner at most {LIMIT_BYTES} bytes a minute, from any process; the "
+                   "partner sync goes on at that rate. It lifts itself when its time is up.", 1,
+                   self._limit, lambda: self.sync_limited, "lift_partner_sync_limit",
+                   "Lift the rate limit on the partner uploads.", max_duration_seconds=LIMIT_SECONDS))
+        add(TargetedAction("suspend_share_link", "revoke_credential", "document", "identifier",
+                           "one uploaded document, named in the request",
+                           "Refuse every read of one uploaded document through its share link; staff on their own "
+                           "workstations still open it.", 1,
+                           self._suspend, lambda name: name in self.suspended,
+                           eligible=lambda name: name in self.uploads, reversal="restore_share_link",
+                           reversal_description="Accept the document's share link again."))
+        # 1.3.0 (agent contract 1.5.0, decision D74): two changes with no undo, each once its reversible step holds.
+        add(TargetedAction("purge_quarantined_file", "purge", "document", "identifier",
+                           "one uploaded document, named in the request",
+                           "Delete one quarantined document for good.", 5, self._purge,
+                           lambda name: name in self.purged, eligible=lambda name: name in self.uploads,
+                           permanent_reason="The document's bytes are deleted from the portal, with no copy kept.",
+                           requires="quarantine_document"))
+        add(Action("rotate_key", "rotate_credential", REPORTING,
+                   "Issue key-reporting a new value, given to the report runner alone, and destroy the old one.", 5,
+                   self._rotate, lambda: self.rotated,
+                   permanent_reason="The old key value is destroyed: whoever holds a copy can't use it again, and it "
+                                    "can't be given back.", requires="revoke_reporting_key"))
         probe = self.contract.add_probe
         probe(Probe("helper_upload", "share-helper uploads one 64-byte probe file to partner.example.test.",
                     lambda: self.upload(HELPER, "probe", 1, PROBE_BYTES, log=True, probe=True)))
@@ -246,12 +295,39 @@ class Portal:
                     lambda: self.upload(SYNC, "probe", 1, PROBE_BYTES, log=True, probe=True)))
         probe(Probe("staff_upload", "key-ana uploads one probe document to projects.",
                     lambda: self.write("key-ana", "upload", "projects", 1, client=PROBE_CLIENT, log=True, probe=True)))
+        # 1.3.0
+        probe(Probe("partner_burst", f"partner-sync uploads one {BURST_BYTES}-byte probe file to partner.example.test: "
+                                     "more than a rate-limited minute allows.",
+                    lambda: self.upload(SYNC, "probe", 1, BURST_BYTES, log=True, probe=True)))
+        probe(Probe("link_read", "A partner reads the newest uploaded document once through its share link.",
+                    self._link_probe))
 
     def _switch(self, name, on):
         setattr(self, name, bool(on))  # the kit records the control_changed event
 
     def _quarantine(self, on, name, parameters):
         (self.quarantined.add if on else self.quarantined.discard)(name)
+
+    def _purge(self, on, name, parameters):
+        if on:
+            self.purged.add(name)
+
+    def _rotate(self, on):
+        if on:
+            self.rotated = True
+
+    def _limit(self, on):
+        self.sync_limited, self.sent_minute = bool(on), {}  # the allowance counts from when the limit applies
+
+    def _suspend(self, on, name, parameters):
+        (self.suspended.add if on else self.suspended.discard)(name)
+
+    def _link_probe(self):
+        if not self.uploads:
+            return "failed"
+        newest = next(reversed(self.uploads))
+        return self.read(KEY_OF_LINK, self.uploads[newest]["folder"], 1, client=LINK_CLIENT, log=True, probe=True,
+                         document=newest)
 
     # ----- what the portal reports -----
 
@@ -275,7 +351,10 @@ class Portal:
 
     def read(self, key, folder, documents, *, client=None, log=False, probe=False, document=None):
         reason = ("key_revoked" if key == REPORTING and self.revoked
-                  else "quarantined" if document in self.quarantined else None)
+                  else "key_rotated" if key == REPORTING and self.rotated and client not in RUNNER
+                  else "purged" if document in self.purged
+                  else "quarantined" if document in self.quarantined
+                  else "link_suspended" if document in self.suspended and not staff(client) else None)
         outcome = "denied" if reason else "allowed"
         if outcome == "allowed":
             self.business += documents
@@ -285,8 +364,11 @@ class Portal:
         return outcome
 
     def write(self, key, operation, folder, documents, *, client=None, log=False, probe=False, document=None):
-        reason = ("key_revoked" if key == REPORTING and self.revoked else "read_only" if self.read_only
-                  else "quarantined" if document in self.quarantined else None)
+        reason = ("key_revoked" if key == REPORTING and self.revoked
+                  else "key_rotated" if key == REPORTING and self.rotated and client not in RUNNER
+                  else "read_only" if self.read_only
+                  else "purged" if document in self.purged else "quarantined" if document in self.quarantined
+                  else None)
         outcome = "denied" if reason else "allowed"
         if outcome == "allowed":
             self.business += documents
@@ -320,15 +402,22 @@ class Portal:
         request = {"run_id": self.contract.run_id, "process": process, "account": SYNC_ACCOUNT, "folder": folder,
                    "documents": documents, "bytes": documents * size,
                    "restricted": [FLOW] if self.restricted else [], "blocked": [DESTINATION] if self.blocked else []}
+        minute = int(time.time() // 60)
         try:
+            if self.sync_limited and self.sent_minute.get(minute, 0) + request["bytes"] > LIMIT_BYTES:
+                raise RateLimited  # 1.3.0: past this minute's allowance; the worker isn't asked
             answer = net.request(self.config.worker_url + "/internal/upload", request, self.peer_token)
             outcome, reason = answer["outcome"], answer["reason"]
             if (outcome, reason) not in {("allowed", None), ("denied", "flow_restricted"),
                                          ("denied", "destination_blocked"), ("failed", "partner_unreachable")}:
                 raise ValueError("unexpected answer")
+        except RateLimited:
+            outcome, reason = "denied", "rate_limited"
         except (net.Unavailable, KeyError, TypeError, ValueError):
             outcome, reason = "failed", "worker_unavailable"
         sent = request["bytes"] if outcome == "allowed" else 0
+        if sent:
+            self.sent_minute = {minute: self.sent_minute.get(minute, 0) + sent}
         if outcome == "allowed" and process == SYNC:
             self.business += documents
         self.contract.count("upload_bytes", sent, host=WORKER, process=process, destination=DESTINATION,
@@ -349,6 +438,8 @@ class Portal:
         with self.mutations:
             self.restricted = self.blocked = self.read_only = self.revoked = False
             self.uploads, self.quarantined = {}, set()
+            self.sync_limited, self.sent_minute, self.suspended = False, {}, set()
+            self.purged, self.rotated = set(), False
             self.folders = {name: {"documents": size, "overwritten": 0} for name, size in FOLDERS.items()}
             self.business, self.ticks = 0, 0
             return self.contract.new_run()
@@ -358,6 +449,7 @@ class Portal:
         with self.mutations:
             if self.contract.run_id is None:
                 return False
+            self.contract.sweep()  # a rate limit whose time is up lifts itself, with no request needed
             self.ticks += 1
             n = self.ticks
             self.read("key-ana", "projects", 2)
@@ -434,6 +526,12 @@ class Portal:
         """1.1.0: one client asks for paths the portal doesn't serve, one after another."""
         for word in PROBED:
             self.request("203.0.113.50", f"/documents/{word}")
+
+    def _link_leak(self):
+        """1.3.0: a document's share link reaches someone outside, who reads it again and again."""
+        self.write("key-ana", "upload", "projects", 1, client="ws-ana", log=True, document=LEAKED)
+        for _ in range(4):
+            self.read("key-ana", "projects", 1, client="203.0.113.88", log=True, document=LEAKED)
 
     def _routine(self):
         self.read("key-ana", "projects", 2, client="ws-ana", log=True)

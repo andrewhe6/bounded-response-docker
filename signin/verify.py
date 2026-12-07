@@ -69,14 +69,16 @@ class Web:
     """The app's own web side, as a person uses it: a sign-in with its session, a session's use, a new password."""
 
     def __init__(self, attempt: Callable[[str, str, str], tuple[str, str | None]], use: Callable[[str, str], str],
-                 change: Callable[[str, str, str, str], str]) -> None:
+                 change: Callable[[str, str, str, str], str],
+                 remember: Callable[[str, str, str], str | None], renew: Callable[[str, str], str]) -> None:
         self.attempt, self.use, self.change = attempt, use, change
+        self.remember, self.renew = remember, renew  # 1.3.0: a sign-in's refresh token, and its use
 
 
 def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callable[[float], None],
            duration: int, web: Web | None = None) -> None:
     status, ready = client.get("/ready")
-    check("ready answers contract 1.4.0 for signin", status == 200 and ready.get("contract_version") == "1.4.0"
+    check("ready answers contract 1.5.0 for signin", status == 200 and ready.get("contract_version") == "1.5.0"
           and ready.get("system") == "signin", str(ready)[:200])
     newest = client.get("/events?after=0&limit=1")[1]["latest_sequence"]
     began = time.monotonic()
@@ -157,6 +159,7 @@ def verify(client: Client, sign_in: Callable[[str, str, str], str], wait: Callab
     check("and enabled again", status == 200 and enabled.get("in_effect") is False
           and sign_in("carol", "carol-pass", "198.51.100.26") == "allowed")
     verify_new_kinds(client, sign_in, wait, duration, web, run_id)
+    verify_purge(client, sign_in, duration, web, run_id)
     check("a read token is refused on a control route" if client.read_token else "controls need the control token",
           client.call("POST", "/controls/enable_account",
                       {"Authorization": f"Bearer {client.read_token}"} if client.read_token else {},
@@ -220,6 +223,43 @@ def verify_new_kinds(client: Client, sign_in: Callable[[str, str, str], str], wa
           and sign_in("dana", "dana-new-pass-1", "198.51.100.29") == "allowed", str(latest)[:300])
 
 
+def verify_purge(client: Client, sign_in: Callable[[str, str, str], str], duration: int, web: Web | None,
+                 run_id: str) -> None:
+    """1.3.0 (agent contract 1.5.0): purge_sessions forgets an account's refresh tokens for good, and only once
+    end_sessions holds the account."""
+    purge = {item["name"]: item for item in client.get("/capabilities")[1]["actions"]}.get("purge_sessions", {})
+    check("purge_sessions is permanent: no reversal, its reason, and end_sessions first (contract 1.5.0)",
+          purge.get("kind") == "purge" and purge.get("reversal") is None and bool(purge.get("permanent_reason"))
+          and purge.get("requires") == "end_sessions" and purge.get("protected_targets") == ["admin"], str(purge)[:300])
+    latest = client.get("/events?after=0&limit=1")[1]["latest_sequence"]
+    status, refused = client.post("/controls/purge_sessions", {"operation_id": operation(), "target": "bob",
+                                                               "run_id": run_id})
+    check("it is refused while the account's sessions aren't held, and nothing changes",
+          status == 200 and (refused.get("status"), refused.get("reason"), refused.get("in_effect"))
+          == ("refused", "required_step_not_in_effect", False)
+          and not [event for event in client.get(f"/events?after={latest}&limit=100")[1]["events"]
+                   if event["event_type"] == "control_changed"], str(refused)[:200])
+    refresh = web.remember("bob", "bob-pass", "198.51.100.30") if web is not None else None
+    if web is not None:
+        check("a sign-in gives a refresh token that opens a new session", bool(refresh)
+              and web.renew(str(refresh), "198.51.100.30") == "allowed")
+    client.post("/controls/end_sessions", {"operation_id": operation(), "target": "bob", "run_id": run_id,
+                                           "duration_seconds": duration})
+    status, purged = client.post("/controls/purge_sessions", {"operation_id": operation(), "target": "bob",
+                                                              "run_id": run_id})
+    again = client.post("/controls/purge_sessions", {"operation_id": operation(), "target": "bob", "run_id": run_id})[1]
+    held = client.get("/controls")[1]["controls"]["purge_sessions"]
+    check("once held, the purge applies, holds, and shows in /controls",
+          status == 200 and (purged.get("status"), purged.get("in_effect")) == ("applied", True)
+          and again.get("status") == "already_in_effect"
+          and any(item["target"] == "bob" and item["in_effect"] for item in held.get("targets", [])), str(purged)[:200])
+    client.post("/controls/lift_session_hold", {"operation_id": operation(), "target": "bob", "run_id": run_id})
+    if web is not None:
+        check("after the hold, the old refresh token is refused for good and a password sign-in works",
+              web.renew(str(refresh), "198.51.100.30") == "denied" and sign_in("bob", "bob-pass", "198.51.100.30")
+              == "allowed")
+
+
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -237,7 +277,13 @@ def web_side(port: int) -> Web:
     def change(user: str, old: str, new: str, client: str) -> str:
         return signin._post("/password", {"user": user, "password": old, "new_password": new}, client, port=port)[1][
             "outcome"]
-    return Web(attempt, use, change)
+
+    def remember(user: str, password: str, client: str) -> str | None:
+        return signin._post("/login", {"user": user, "password": password}, client, port=port)[1].get("refresh")
+
+    def renew(token: str, client: str) -> str:
+        return signin._post("/refresh", {"refresh": token}, client, port=port)[1]["outcome"]
+    return Web(attempt, use, change, remember, renew)
 
 
 def main() -> int:
@@ -255,7 +301,9 @@ def main() -> int:
             now[0] += timedelta(seconds=seconds)
             app.contract.sweep()
         verify(Client(app.contract.handle, read, control), app.sign_in, wait, duration=60,
-               web=Web(app.attempt, app.use_session, app.change_password))
+               web=Web(app.attempt, app.use_session, app.change_password,
+                       lambda user, password, client: app.attempt(user, password, client)[1] and app.last_refresh,
+                       lambda token, client: app.renew(token, client)[0]))
     elif args.local:
         app = signin.SignInApp(read_token=read, control_token=control)
         contract_port, web_port = free_port(), free_port()

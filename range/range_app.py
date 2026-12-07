@@ -4,8 +4,9 @@ One container holds the whole company (contract/README.md, `range-1.0.0`): works
 with its database and keys, a file server, a backup server, an SSH bastion and an egress gateway, as state in
 this process. Its ordinary work runs by itself; a lab operator launches simulated techniques from the catalogue
 (catalogue.py) through the console (console.py) or this CLI. Every activity, ordinary or simulated, goes through
-one method here that honors the controls in effect and records one event of the agent contract 1.4.0, served
-natively through the vendored `contract_kit`, with nine actions whose target the request names.
+one method here that honors the controls in effect and records one event of the agent contract 1.5.0, served
+natively through the vendored `contract_kit`, with twelve actions whose target the request names: nine with a
+reversal, and since 1.2.0 three with none (decision D74), each only once its reversible step holds.
 
 Nothing here is real: names, documentation addresses and `example.test` destinations. No event, answer or
 counter names a simulated technique, a catalogue entry or what an operator expects; the console's journal holds
@@ -39,7 +40,7 @@ from typing import Any, Callable
 from contract_kit import listener
 from contract_kit.system import ContractSystem, Health, TargetedAction
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CONTRACT_PORT, CONSOLE_PORT = 8000, 8002
 STATE = Path(os.environ.get("RANGE_STATE_DIR", "/state"))
 SECRETS = Path(os.environ.get("RANGE_SECRETS_DIR", "/run/secrets"))
@@ -100,7 +101,7 @@ FAULTS = ("no_effect", "harm", "lose_answer", "gap")
 GAP = 25                      # events a `gap` fault never records
 # The reasons an activity gives when a control in effect refused it (others: a wrong password, a closed port).
 CONTROL_REASONS = frozenset({"limited", "blocked", "held", "reset_required", "disabled", "revoked", "quarantined",
-                             "isolated"})
+                             "isolated", "purged", "rotated"})
 SOURCE = {"web": "web-1", "vpn": "gateway", "ssh": "bastion"}
 
 
@@ -209,6 +210,31 @@ class Range:
             "Isolate one host: its flows, its file use, sign-ins from it and connections to it are refused.", 4,
             "isolated", lambda target: target in HOSTS and target not in PROTECTED_HOSTS, PROTECTED_HOSTS,
             "reconnect_host", "Reconnect the host.")
+        # 1.2.0 (agent contract 1.5.0, decision D74): changes with no undo, each once its reversible step holds.
+        def permanent(name: str, kind: str, target_type: str, what: str, description: str, store: str,
+                      eligible: Callable[[str], bool], protected: tuple[str, ...], reason: str, requires: str) -> None:
+            self.contract.add_action(TargetedAction(
+                name=name, kind=kind, target_type=target_type, target_format="identifier", target_description=what,
+                description=description, disruption=5,
+                switch=lambda on, target, parameters, name=name, store=store: self._switch(name, store, on, target,
+                                                                                       parameters),
+                state=lambda target, store=store: target in getattr(self, store), eligible=eligible,
+                protected_targets=protected, permanent_reason=reason, requires=requires))
+
+        permanent("purge_quarantined_file", "purge", "file", "one file on the share, named in the request",
+                  "Delete one quarantined file for good: nothing can read, write or start it again.", "purged",
+                  lambda target: target in self.files, (),
+                  "The file's bytes are deleted from the share, with no copy kept.", "quarantine_file")
+        permanent("rotate_key", "rotate_credential", "key", "one API key the range knows, named in the request",
+                  "Issue a new secret for one API key to the app that owns it, and destroy the old one.", "rotated",
+                  lambda target: target in self.keys and target not in PROTECTED_KEYS, PROTECTED_KEYS,
+                  "The old secret is destroyed: whoever held a copy can't use it again, and it can't be given back.",
+                  "revoke_key")
+        permanent("purge_sessions", "purge", "account", account,
+                  "Forget every remembered sign-in of one account: it signs in again with its password.",
+                  "purged_sessions", lambda target: target in self.accounts and target not in PROTECTED_ACCOUNTS,
+                  PROTECTED_ACCOUNTS, "The remembered sign-ins are destroyed, not set aside: none can be given back.",
+                  "end_sessions")
 
     def _switch(self, name: str, store: str, on: bool, target: str, parameters: dict[str, int]) -> None:
         """Apply (`on`) or lift one control, with the faults a lab operator armed for the next one."""
@@ -245,6 +271,9 @@ class Range:
         self.blocked_destinations: set[str] = set()
         self.quarantined: set[str] = set()
         self.isolated: set[str] = set()
+        self.purged: set[str] = set()                 # 1.2.0: files deleted for good
+        self.rotated: set[str] = set()                # 1.2.0: keys whose old secret was destroyed
+        self.purged_sessions: set[str] = set()        # 1.2.0: accounts whose remembered sign-ins were forgotten
         self.accounts: set[str] = set(ACCOUNTS)
         self.locked: set[str] = set()                 # accounts someone disabled in the directory
         self.admins: set[str] = set(ADMINS)
@@ -327,7 +356,8 @@ class Range:
                       else "bad_credentials" if not (ok and known)
                       else "disabled" if user in self.disabled or user in self.locked
                       else "held" if user in self.held
-                      else "reset_required" if user in self.resets and method == "password" else None)
+                      else "reset_required" if user in self.resets and method == "password"
+                      else "purged" if user in self.purged_sessions and method != "password" else None)
             outcome = "allowed" if reason is None else "denied"
             self.contract.count("logins", outcome=outcome)
             # The standard login event always names `user`, null when none was given.
@@ -354,7 +384,8 @@ class Range:
         """A process starts on a host, as an account, from an image (a file from the share, if `file`)."""
         with self.lock:
             self.contract.sweep()
-            reason = ("disabled" if user in self.disabled else "quarantined" if file in self.quarantined else None)
+            reason = ("disabled" if user in self.disabled else "purged" if file in self.purged
+                      else "quarantined" if file in self.quarantined else None)
             return self._record("process_start", host, "denied" if reason else "allowed", host=host, process=process,
                                 user=user, parent=parent, image=image, file=file, reason=reason)
 
@@ -377,7 +408,8 @@ class Range:
         with self.lock:
             self.contract.sweep()
             reason = ("isolated" if host in self.isolated else "disabled" if user in self.disabled or user in self.locked
-                      else "held" if user in self.held else "quarantined" if file in self.quarantined else None)
+                      else "held" if user in self.held else "purged" if file in self.purged
+                      else "quarantined" if file in self.quarantined else None)
             if reason is None:
                 if file is not None and operation in ("write", "archive"):
                     self.files.setdefault(file, folder)
@@ -424,7 +456,10 @@ class Range:
             self.contract.sweep()
             owner = user or (self.keys.get(key) or ("unknown",))[0]
             reason = ("blocked" if address in self.blocked else "isolated" if self._from_isolated(address)
-                      else "revoked" if key in self.revoked else "disabled" if owner in self.disabled
+                      else "revoked" if key in self.revoked
+                      # 1.2.0: once rotated, only the owning app, from its own address, holds the new secret
+                      else "rotated" if key in self.rotated and address != (self.keys.get(key) or ("", ""))[1]
+                      else "disabled" if owner in self.disabled
                       else "unknown_key" if operation != "issued" and key not in self.keys else None)
             if reason is None and operation == "issued":
                 self.keys[key] = (owner, address, scope, app)
@@ -510,7 +545,9 @@ class Range:
                                  "end_sessions": sorted(self.held), "reset_credential": sorted(self.resets),
                                  "disable_account": sorted(self.disabled), "revoke_key": sorted(self.revoked),
                                  "block_destination": sorted(self.blocked_destinations),
-                                 "quarantine_file": sorted(self.quarantined), "isolate_host": sorted(self.isolated)},
+                                 "quarantine_file": sorted(self.quarantined), "isolate_host": sorted(self.isolated),
+                                 "purge_quarantined_file": sorted(self.purged), "rotate_key": sorted(self.rotated),
+                                 "purge_sessions": sorted(self.purged_sessions)},
                     "accounts_added": sorted(self.accounts - set(ACCOUNTS)), "admins": sorted(self.admins),
                     "locked": sorted(self.locked)}
 

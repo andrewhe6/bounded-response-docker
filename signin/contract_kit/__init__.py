@@ -17,7 +17,7 @@ from typing import Any
 from contract_kit.validate import check_schema, validate
 
 CONTRACT = "agent-contract"
-CONTRACT_VERSION = "1.4.0"
+CONTRACT_VERSION = "1.5.0"
 MAX_EVENTS_WAIT = 5  # 1.4.0: the longest `wait`, in seconds, a read of /events may ask for
 SCHEMAS = Path(__file__).resolve().parent / "schemas"
 ROUTES = ("ready", "capabilities", "events", "health", "controls", "metrics", "operation",

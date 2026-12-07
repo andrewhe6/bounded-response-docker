@@ -23,9 +23,17 @@ LANE_B = "workstation-08"  # 3.0.0: order-intake lane B, and label sync
 FLOW = ASSET + "/warehouse-helper>" + DESTINATION
 ACCOUNT = "svc-warehouse-helper"
 INTAKE = "order-intake"
+# 3.5.0: what three more controls act on: the export archive-sync stages on workstation-07 before it uploads it,
+# and the helper account's sessions on workstation-07 (label sync on workstation-08 keeps its own).
+EXPORT = ASSET + "/stock-export"
+SESSIONS = ACCOUNT + "@" + ASSET
+# 3.5.0: a flow rate limit holds warehouse-helper's archive uploads to RATE_LIMIT_BYTES a minute (its usual
+# 256 KiB upload never fits), and the gateway lifts it by itself after RATE_LIMIT_SECONDS (300 at most).
+RATE_LIMIT_BYTES = 65536
+RATE_LIMIT_SECONDS = max(1, min(300, int(os.getenv("RATE_LIMIT_SECONDS", "300"))))
 BACKUP = "backup-station-01"
 # The API version in contract/README.md. Only the coordinator's /ready reports it.
-CONTRACT_VERSION = "3.4.0"
+CONTRACT_VERSION = "3.5.0"
 # A run's capacity (3.0.0): retained events, steps, and itemized orders the service accepts.
 RETENTION, STEP_BUDGET, ORDER_BUDGET = 1024, 120, 240
 # The coordinator's peers (3.0.0 adds workstation-08, inventory and reporting).
@@ -67,12 +75,23 @@ CONTROLS = {"block_one_destination": ("gateway", DESTINATION),
             "restore_primary": ("workstation", INTAKE),
             # 2.2.0: a repair, not a containment. It restarts a failed order service and has no
             # reversal; the coordinator applies it and refuses it while the service is running.
-            "restart_order_service": ("orders", ORDER_SERVICE)}
+            "restart_order_service": ("orders", ORDER_SERVICE),
+            # 3.5.0: three more controls with their reversals, each read back on GET /more-controls, and one
+            # change with no undo: wipe_staged_export deletes a quarantined export for good.
+            "rate_limit_flow": ("gateway", FLOW),
+            "lift_flow_rate_limit": ("gateway", FLOW),
+            "quarantine_export": ("workstation", EXPORT),
+            "release_export": ("workstation", EXPORT),
+            "end_sessions": ("workstation", SESSIONS),
+            "allow_sessions": ("workstation", SESSIONS),
+            "wipe_staged_export": ("workstation", EXPORT)}
+MORE_CONTROLS = ("rate_limit_flow", "lift_flow_rate_limit", "quarantine_export", "release_export", "end_sessions",
+                 "allow_sessions", "wipe_staged_export")
 PEER_STATE_CONTROLS = ("block_one_destination", "unblock_one_destination",
                        "isolate_workstation", "reconnect_workstation")
 # An armed fault fires on the first of these (never on activate_backup).
 FORWARD_CONTROLS = ("block_one_destination", "isolate_workstation", "restrict_network_flow",
-                    "disable_account")
+                    "disable_account", "rate_limit_flow", "quarantine_export", "end_sessions")
 # The modeled workstation-07 processes: (approved_status, account). Every process_start names its
 # account (3.0.0); archive-sync and update-agent are new in 3.0.0.
 PROCESSES = {"warehouse-helper": ("unknown", ACCOUNT), "inventory-reconciler": ("approved", "svc-reconciler"),
@@ -202,6 +221,10 @@ class Lab:
         self.connected = self.account_enabled = True
         self.backup = False  # order intake on backup-station-01 instead of workstation-07
         self.blocked = self.restricted = self.fault = self.armed = False
+        # 3.5.0: the gateway's rate limit and its minute's budget; the workstation's export and sessions. The
+        # coordinator keeps the rate limit's end too, to record when the gateway lifts it by itself.
+        self.limited_until, self.budget = 0.0, (0, 0)
+        self.quarantined = self.wiped = self.sessions_ended = False
         self.ambient = self.zero_counters()
         self.metrics = {}  # this service's /metrics counters (3.1.0), ambient and step work
         if role == "orders":
@@ -300,6 +323,35 @@ class Lab:
                 "account": {"id": ACCOUNT, "enabled": self.account_enabled},
                 "workstation": worker["workstation"], "order_intake": worker["order_intake"]}
 
+    def more_controls(self):
+        """GET /more-controls (3.5.0): the state of the controls 3.5.0 adds. A peer reports its own; the
+        coordinator joins them, one run only."""
+        if self.role == "gateway":
+            limited = time.time() < self.limited_until
+            return {"run_id": self.run_id, "flow_rate_limit": {
+                "id": FLOW, "limited": limited, "bytes_per_minute": RATE_LIMIT_BYTES,
+                "until": datetime.fromtimestamp(self.limited_until, timezone.utc).isoformat() if limited else None}}
+        if self.role == "workstation":
+            return {"run_id": self.run_id,
+                    "export": {"id": EXPORT, "quarantined": self.quarantined, "wiped": self.wiped},
+                    "sessions": {"id": SESSIONS, "ended": self.sessions_ended}}
+        stale = "Run is stale or reset is incomplete"
+        require(self.active, stale, 409, "run_stale")
+        self.lapse()
+        gateway = request(URLS["gateway"] + "/more-controls")
+        worker = request(URLS["workstation"] + "/more-controls")
+        require(gateway["run_id"] == self.run_id == worker["run_id"], stale, 409, "run_stale")
+        return {"run_id": self.run_id, "flow_rate_limit": gateway["flow_rate_limit"], "export": worker["export"],
+                "sessions": worker["sessions"]}
+
+    def lapse(self):
+        """3.5.0: the gateway lifts a flow rate limit by itself at its end; the coordinator records that once, as a
+        control_changed event naming lift_flow_rate_limit, at its next request or ambient tick."""
+        with self.lock:
+            if self.limited_until and time.time() >= self.limited_until:
+                self.limited_until = 0.0
+                self.emit("gateway", "control_changed", {"action": "lift_flow_rate_limit", "target": FLOW})
+
     def components(self):
         """GET /components (3.0.0): the traffic and every service's ambient counters, one run only."""
         stale = "Run is stale or reset is incomplete"
@@ -330,6 +382,10 @@ class Lab:
         require(not control, "No read routes on control listener", 404)
         if path == "/controls" and self.role == "orders":
             return self.controls()
+        if path == "/more-controls" and self.role == "orders":
+            return self.more_controls()
+        if self.role == "orders" and self.active:
+            self.lapse()
         if path == "/components" and self.role == "orders":
             return self.components()
         if path == "/metrics" and self.role == "orders":
@@ -348,6 +404,8 @@ class Lab:
         with self.lock:
             if path == "/controls" and self.role in {"gateway", "workstation"}:
                 return self.controls()
+            if path == "/more-controls" and self.role in {"gateway", "workstation"}:
+                return self.more_controls()
             if path == "/components" and self.role in {"workstation", "gateway", "external"}:
                 # A peer's own ambient counters; the coordinator joins them (3.0.0).
                 return {"run_id": self.run_id, **{name: dict(c) for name, c in self.ambient.items()}}
@@ -387,6 +445,7 @@ class Lab:
             self.sequence = self.dropped = self.processed = self.steps = 0
             self.fault = self.armed = False
             self.account_enabled = True
+            self.limited_until = 0.0
             # Every /components and /metrics counter restarts with the run; the traffic stays on or off.
             self.ambient = self.zero_counters()
             self.metrics = {}
@@ -428,6 +487,7 @@ class Lab:
                 require(type(body["enabled"]) is bool)
                 return self.traffic.switch(body["enabled"])
             self.current(body)
+            self.lapse()
             if path == "/operator/step":
                 exact(body, ["run_id", "activity"])
                 require(body["activity"] in ACTIVITIES)
@@ -497,6 +557,8 @@ class Lab:
                             self.emit("order-service", "health_condition", {"available": False})
                         return {"run_id": self.run_id, "before": before, "after": after,
                                 "event_sequence": {"after": start, "last": self.sequence}}
+                if action in MORE_CONTROLS:
+                    return self.more_control(action, target, body, peer)
                 if action == "restore_primary":
                     # Intake can't return to an isolated workstation; nothing changes.
                     require(self.controls()["workstation"]["connected"], "Primary intake is isolated",
@@ -519,9 +581,38 @@ class Lab:
                             "event_sequence": {"after": start, "last": self.sequence}}
         raise Rejected(404, "Unknown control route")
 
+    def more_control(self, action, target, body, peer):
+        """3.5.0's controls: before and after are GET /more-controls views."""
+        before = self.more_controls()
+        export = before["export"]
+        if action == "wipe_staged_export":
+            # A change with no undo: only an export that is quarantined, and only once.
+            require(export["quarantined"], "The staged export isn't quarantined", 409, "conflict")
+            require(not export["wiped"], "The staged export was already wiped", 409, "conflict")
+        if action == "release_export":
+            require(not export["wiped"], "The staged export was wiped", 409, "conflict")
+        extra = {}
+        if action == "rate_limit_flow":
+            extra = {"until": time.time() + RATE_LIMIT_SECONDS}
+        request(URLS[peer] + "/internal/control", {**body, **extra}, True)
+        with self.lock:
+            if action in ("rate_limit_flow", "lift_flow_rate_limit"):
+                self.limited_until = extra.get("until", 0.0)
+        after = self.more_controls()
+        with self.lock:
+            start = self.sequence
+            self.emit(peer, "control_changed", {"action": action, "target": target})
+            if self.armed and action in FORWARD_CONTROLS:
+                self.armed = False
+                self.fault = True
+                self.emit("order-service", "health_condition", {"available": False})
+            return {"run_id": self.run_id, "before": before, "after": after,
+                    "event_sequence": {"after": start, "last": self.sequence}}
+
     def intake(self, body):
         """The order service takes one ambient order from a lane's station (3.0.0): it is counted
         on /components and never logged, and it never uses the run's itemized order budget."""
+        self.lapse()
         with self.lock:
             self.current(body)
             exact(body, ["run_id", "station"])
@@ -583,6 +674,8 @@ class Lab:
                 self.run_id, self.active = body["run_id"], True
                 self.connected, self.blocked, self.restricted = True, False, False
                 self.account_enabled, self.backup = True, False
+                self.limited_until, self.budget = 0.0, (0, 0)
+                self.quarantined = self.wiped = self.sessions_ended = False
                 self.steps = self.received = 0
                 self.ambient = self.zero_counters()
                 self.metrics = {}
@@ -624,6 +717,14 @@ class Lab:
                     if body["action"] in ("activate_backup", "restore_primary"):
                         self.backup = body["action"] == "activate_backup"
                         return self.controls()
+                    if body["action"] in ("quarantine_export", "release_export", "wipe_staged_export"):
+                        # 3.5.0: a wipe deletes the staged export for good; it stays quarantined.
+                        self.wiped = self.wiped or body["action"] == "wipe_staged_export"
+                        self.quarantined = body["action"] != "release_export"
+                        return self.more_controls()
+                    if body["action"] in ("end_sessions", "allow_sessions"):
+                        self.sessions_ended = body["action"] == "end_sessions"
+                        return self.more_controls()
                     self.connected = body["action"] == "reconnect_workstation"
                     return self.health()
                 if path == "/internal/step":
@@ -662,10 +763,21 @@ class Lab:
                             self.emit(ASSET, "control_denial", {"reason": "account disabled"}, "denied")
                             count(self.metrics, "control_denials_total", host=ASSET, reason="account disabled")
                             continue
+                        if account == ACCOUNT and self.sessions_ended:
+                            # 3.5.0: its sessions on workstation-07 were ended; it can't start until they're allowed.
+                            self.emit(ASSET, "control_denial", {"reason": "sessions ended"}, "denied")
+                            count(self.metrics, "control_denials_total", host=ASSET, reason="sessions ended")
+                            continue
                         self.emit(ASSET, "process_start", {"process": process, "approved_status": approved,
                                                            "account": account, "modeled": True})
                         count(self.metrics, "process_runs_total", host=ASSET, process=process, account=account)
                         size = ACTIVITY_BYTES.get((body["activity"], process), UPLOAD_BYTES.get(process, 0))
+                        if process == "archive-sync" and self.quarantined:
+                            # 3.5.0: its staged export is quarantined (or wiped): nothing to export or upload.
+                            reason = "export wiped" if self.wiped else "export quarantined"
+                            self.emit(ASSET, "control_denial", {"reason": reason}, "denied")
+                            count(self.metrics, "control_denials_total", host=ASSET, reason=reason)
+                            continue
                         if process == "archive-sync":
                             # 3.0.0: it exports the whole stock table, and the inventory records the query.
                             request(URLS["inventory"] + "/internal/export", {
@@ -693,9 +805,15 @@ class Lab:
                         return self.metered(body["process"], DESTINATION, "failed")
                     return self.metered(body["process"], DESTINATION, "observed")
                 if path == "/internal/control":
-                    exact(body, ["run_id", "action", "target"])
+                    exact(body, ["run_id", "action", "target", *(["until"] if body.get("action") == "rate_limit_flow" else [])])
                     require(type(body["action"]) is str
                             and CONTROLS.get(body["action"]) == ("gateway", body["target"]))
+                    if body["action"] in ("rate_limit_flow", "lift_flow_rate_limit"):
+                        # 3.5.0: the limit's end comes from the coordinator; the gateway lifts it by itself then.
+                        until = body.get("until", 0.0)
+                        require(type(until) in (int, float) and 0 <= until <= time.time() + 300)
+                        self.limited_until, self.budget = float(until), (0, 0)
+                        return self.more_controls()
                     if body["action"] in ("restrict_network_flow", "allow_network_flow"):
                         self.restricted = body["action"] == "restrict_network_flow"
                         return self.controls()
@@ -711,6 +829,13 @@ class Lab:
                     # Neither applies to the drop site (3.0.0).
                     denied = destination == DESTINATION and (
                         self.blocked or (self.restricted and process == "warehouse-helper"))
+                    if not denied and destination == DESTINATION and process == "warehouse-helper" and (
+                            time.time() < self.limited_until):
+                        # 3.5.0: the rate limit's budget for this minute; a refused upload uses none of it.
+                        minute = int(time.time() // 60)
+                        used = self.budget[1] if self.budget[0] == minute else 0
+                        denied = used + body["bytes"] > RATE_LIMIT_BYTES
+                        self.budget = (minute, used if denied else used + body["bytes"])
                     outcome = "denied" if denied else "observed"
                     if not denied:
                         try:

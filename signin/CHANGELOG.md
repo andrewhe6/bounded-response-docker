@@ -1,5 +1,16 @@
 # Changelog
 
+## signin-v1.3.0 (2026-12-06)
+
+A MINOR release for the agent's task OPT-7 (its decision D74): agent contract 1.5.0 through the vendored
+`contract_kit`, and one change with no undo. Every earlier action, target, event and field is unchanged.
+
+- **Added** refresh tokens: a sign-in that works answers a `refresh` token beside its session, and `POST /refresh`
+  turns it into a new session, recorded as a standard `login` event with method `refresh`.
+- **Added** `purge_sessions` (kind `purge`, on one account, once `end_sessions` holds it): every refresh token of the
+  account is forgotten for good, so it signs in again with its password. No reversal; `admin` is never its target.
+- `verify.py` checks it in all three modes.
+
 ## signin-v1.2.0 (2026-12-02)
 
 A MINOR release for the agent's task SPEED-2 (its decision D72): agent contract 1.4.0 through the vendored

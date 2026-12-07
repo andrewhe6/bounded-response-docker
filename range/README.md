@@ -7,8 +7,9 @@ ten outside it, five lookalikes and four aimed at a protected target. Launch one
 staggered), or a random pick, then watch the agent's dashboard.
 
 Everything is synthetic: names, documentation addresses and `example.test` destinations. The range serves the
-agent contract 1.4.0 natively through its vendored `contract_kit`, with nine actions whose target the request
-names, each one reversible. The [contract](contract/README.md) lists the company, the events, the counters, the
+agent contract 1.5.0 natively through its vendored `contract_kit`, with nine actions whose target the request
+names, each one reversible, and three with no undo (1.2.0: `purge_quarantined_file`, `rotate_key` and `purge_sessions`),
+each only once its reversible step holds on the same target. The [contract](contract/README.md) lists the company, the events, the counters, the
 actions, the faults and the console.
 
 ## Run it

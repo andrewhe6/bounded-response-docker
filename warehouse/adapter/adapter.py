@@ -45,6 +45,7 @@ ASSET, BACKUP = "workstation-07", "backup-station-01"
 ARCHIVE = "archive.example.test"
 FLOW = f"{ASSET}/warehouse-helper>{ARCHIVE}"
 ACCOUNT = "svc-warehouse-helper"
+EXPORT, SESSIONS = f"{ASSET}/stock-export", f"{ACCOUNT}@{ASSET}"  # lab 3.5.0
 MISSION = "Both order-intake lanes submit orders, and the order service accepts them."
 # The lab's controls as agent-contract actions: name, kind, exact target, reversal, disruption,
 # description, reversal description. The ranks are the agent's reviewed ones.
@@ -66,12 +67,30 @@ ACTIONS = (
      "Reconnect workstation-07."),
     ("restart_order_service", "repair", "order-service", None, 1,
      "Restart a failed order service; refused while it runs.", None),
+    # Lab 3.5.0: three more controls with their reversals.
+    ("rate_limit_flow", "rate_limit", FLOW, "lift_flow_rate_limit", 1,
+     "For five minutes the gateway holds warehouse-helper's uploads to archive.example.test to 64 KiB a minute, so its "
+     "uploads are refused; the gateway lifts it by itself.", "Lift the flow rate limit now."),
+    ("quarantine_export", "quarantine_file", EXPORT, "release_export", 1,
+     "The export archive-sync stages on workstation-07 is quarantined: archive-sync exports and uploads nothing.",
+     "Release the staged export."),
+    ("end_sessions", "end_sessions", SESSIONS, "allow_sessions", 2,
+     "svc-warehouse-helper's sessions on workstation-07 end: nothing runs as it there; label sync on workstation-08 "
+     "goes on.", "Allow svc-warehouse-helper's sessions on workstation-07 again."),
 )
+# Lab 3.5.0, agent contract 1.5.0: a change with no undo, its reason, and the reversible step it needs in effect first.
+PERMANENT = (("wipe_staged_export", "purge", EXPORT, 9,
+              "Delete the quarantined export on workstation-07 for good.",
+              "The staged export is deleted; nothing can bring it back.", "quarantine_export"),)
 FORWARD = {name: (target, reversal) for name, _kind, target, reversal, *_rest in ACTIONS}
+FORWARD.update({name: (target, None) for name, _kind, target, *_rest in PERMANENT})
 REVERSALS = {reversal: name for name, _kind, _target, reversal, *_rest in ACTIONS if reversal}
 TARGETS = {**{name: target for name, (target, _r) in FORWARD.items()},
            **{reversal: FORWARD[name][0] for reversal, name in REVERSALS.items()}}
-STATEFUL = tuple(name for name, (_t, reversal) in FORWARD.items() if reversal)
+# A permanent action has a state too (the export wiped), though nothing lifts it.
+STATEFUL = tuple(name for name, (_t, reversal) in FORWARD.items()
+                 if reversal or name in {item[0] for item in PERMANENT})
+REQUIRES = {name: first for name, _kind, _target, _rank, _text, _why, first in PERMANENT}
 PROBES = (("helper", "One helper step: warehouse-helper uploads once to archive.example.test."),
           ("reconcile", "One reconcile step: inventory-reconciler uploads once to archive.example.test."),
           ("orders", "One orders step: lane A's active station submits two orders."))
@@ -207,12 +226,19 @@ class Adapter:
     def lab_state(self):
         """Each stateful forward control's state, and the run that reports it."""
         controls = self.lab_get("/controls")
+        more = self.lab_get("/more-controls")  # lab 3.5.0
+        if more["run_id"] != controls["run_id"]:
+            raise LabError(409, "run_stale")
         return controls["run_id"], {
             "restrict_network_flow": controls["flow"]["restricted"] is True,
             "block_one_destination": controls["destination"]["blocked"] is True,
             "disable_account": controls["account"]["enabled"] is False,
             "activate_backup": controls["order_intake"]["active"] == BACKUP,
-            "isolate_workstation": controls["workstation"]["connected"] is False}
+            "isolate_workstation": controls["workstation"]["connected"] is False,
+            "rate_limit_flow": more["flow_rate_limit"]["limited"] is True,
+            "quarantine_export": more["export"]["quarantined"] is True,
+            "end_sessions": more["sessions"]["ended"] is True,
+            "wipe_staged_export": more["export"]["wiped"] is True}
 
     def lab_events(self, after, limit=100):
         return self.lab_get(f"/events?after={after}&limit={limit}&order=oldest")
@@ -313,6 +339,9 @@ class Adapter:
         actions += [{"name": reversal, "kind": "reversal", "target": target, "reversal": None, "reverses": name,
                      "disruption": 0, "description": back}
                     for name, _kind, target, reversal, _rank, _text, back in ACTIONS if reversal]
+        actions += [{"name": name, "kind": kind, "target": target, "reversal": None, "reverses": None,
+                     "disruption": rank, "description": text, "permanent_reason": why, "requires": first}
+                    for name, kind, target, rank, text, why, first in PERMANENT]
         return {"actions": actions, "probes": [{"name": name, "description": text} for name, text in PROBES],
                 "event_types": EVENT_TYPES, "counters": COUNTERS, "functions": FUNCTIONS,
                 "limits": {"events_page": 100, "retained_events": RETAINED, "series": MAX_SERIES}}
@@ -473,6 +502,10 @@ class Adapter:
             if state[forward] == on:
                 answer.update(status="already_in_effect", reason="no_change", in_effect=on)
                 self._journal(request, fingerprint, "control", name, TARGETS[name], "applied", answer)
+                return 200, answer, "control-result"
+            if name in REQUIRES and not state[REQUIRES[name]]:  # contract 1.5.0: its reversible step first
+                answer.update(status="refused", reason="required_step_not_in_effect", in_effect=False)
+                self._journal(request, fingerprint, "control", name, TARGETS[name], "refused", answer)
                 return 200, answer, "control-result"
         after = self.lab_events(0, 1)["latest_sequence"]
         # Journaled before it is sent: a lost answer is settled from the lab's events, never resent.

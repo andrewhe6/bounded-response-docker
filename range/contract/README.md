@@ -2,7 +2,7 @@
 
 The attack range is a synthetic company in one container, built so that one Compose project exercises every
 part of the bounded response agent's loop: attach, map, detect, investigate, respond, judge, act and follow up.
-It serves the agent's own contract, **agent contract 1.4.0** (since 1.1.0), natively through its vendored `contract_kit`, so the
+It serves the agent's own contract, **agent contract 1.5.0** (since 1.2.0), natively through its vendored `contract_kit`, so the
 agent's contract connector needs no code for it. A lab operator starts simulated techniques from its console or
 its CLI. Everything is synthetic: the names, the documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`,
 `203.0.113.0/24`) and the `example.test` destinations.
@@ -108,6 +108,16 @@ refused one is an event with the outcome `denied` and its `reason`.
 | `quarantine_file` | `quarantine_file` | a file | – | – | every use of the file, and starting a process from it | `release_file` |
 | `isolate_host` | `isolate_host` | a host | – | `monitor` | its flows, its file use, sign-ins from its address and connections to it | `reconnect_host` |
 
+Since 1.2.0 (agent contract 1.5.0, decision D74) three more have **no reversal**: each says why
+(`permanent_reason`) and `requires` its reversible step in effect on the same target first; until then it is refused
+(`required_step_not_in_effect`) and nothing changes.
+
+| Action | Kind | Target | Requires | Refuses (`protected_targets`) | What it refuses for good |
+| --- | --- | --- | --- | --- | --- |
+| `purge_quarantined_file` | `purge` | a file | `quarantine_file` | – | every use of the file (`purged`), even once released |
+| `rotate_key` | `rotate_credential` | an API key | `revoke_key` | `key-monitor` | the key's use from anywhere but its owning app's own address (`rotated`), even once restored |
+| `purge_sessions` | `purge` | an account | `end_sessions` | `admin`, `svc-monitor` | its remembered sign-ins, any method but `password` (`purged`) |
+
 An account, a key, a host or a file must be one the range knows (an account a simulation created is known).
 A destination is any `example.test` name. There are no probes.
 
@@ -157,4 +167,5 @@ python range_app.py traffic on|off
 
 ## Versions
 
-`range-1.0.0`: the first release, agent contract 1.3.0. `range-1.1.0`: agent contract 1.4.0, a read of `/events` that waits.
+`range-1.0.0`: the first release, agent contract 1.3.0. `range-1.1.0`: agent contract 1.4.0, a read of `/events` that waits. `range-1.2.0`: agent contract 1.5.0, three
+actions with no undo.

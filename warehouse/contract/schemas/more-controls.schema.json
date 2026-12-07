@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bounded-response-docker:warehouse:v3:more-controls",
+  "title": "GET /more-controls (3.5.0)",
+  "description": "The state of the controls 3.5.0 adds, joined from the gateway and workstation-07, one run only. until is when the gateway lifts a rate limit by itself, or null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "flow_rate_limit", "export", "sessions"],
+  "properties": {
+    "run_id": {"type": "string", "pattern": "^[a-f0-9]{24}$"},
+    "flow_rate_limit": {"type": "object", "additionalProperties": false,
+                        "required": ["id", "limited", "bytes_per_minute", "until"],
+                        "properties": {"id": {"const": "workstation-07/warehouse-helper>archive.example.test"},
+                                       "limited": {"type": "boolean"}, "bytes_per_minute": {"const": 65536},
+                                       "until": {"type": ["string", "null"]}}},
+    "export": {"type": "object", "additionalProperties": false, "required": ["id", "quarantined", "wiped"],
+               "properties": {"id": {"const": "workstation-07/stock-export"}, "quarantined": {"type": "boolean"},
+                              "wiped": {"type": "boolean"}}},
+    "sessions": {"type": "object", "additionalProperties": false, "required": ["id", "ended"],
+                 "properties": {"id": {"const": "svc-warehouse-helper@workstation-07"}, "ended": {"type": "boolean"}}}
+  }
+}

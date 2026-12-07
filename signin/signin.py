@@ -2,7 +2,7 @@
 
 People sign in with a name and a password and get a session; every attempt is the agent contract's
 standard `login` event (contract 1.1.0), with the account tried and the client's address, and a change of
-password is a `credential_change` event. The app serves the agent contract 1.4.0 natively through its
+password is a `credential_change` event. The app serves the agent contract 1.5.0 natively through its
 vendored `contract_kit`, with five operations whose target the request names, each declaring the targets
 it always refuses (`protected_targets`, 1.2.0):
 
@@ -16,6 +16,9 @@ it always refuses (`protected_targets`, 1.2.0):
   makes one account set a new password before it signs in again, until it does (the app ends the
   control itself then) or the reset is lifted. Each has a reversal, and `admin` and the health
   checker are never their targets.
+- 1.3.0 (agent contract 1.5.0): a sign-in that works also gives a refresh token, which `/refresh` turns into a
+  new session (a `login` event with method `refresh`); `purge_sessions` forgets every refresh token of one
+  account for good, once `end_sessions` holds it: a change with no undo, so the account signs in fresh.
 
 Client addresses: inside Docker every request seems to come from the Docker network, so the
 operator CLI and the ambient traffic name a synthetic client address in the `X-Demo-Client`
@@ -47,7 +50,7 @@ from typing import Any, Callable
 from contract_kit.listener import serve
 from contract_kit.system import ContractSystem, Health, TargetedAction
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 ACCOUNTS = {"alice": "alice-pass", "bob": "bob-pass", "carol": "carol-pass", "dana": "dana-pass",
             "admin": "admin-pass"}
 ADMIN = "admin"
@@ -98,6 +101,9 @@ class SignInApp:
         self.held: set[str] = set()                    # accounts whose sign-ins are held after their sessions ended
         self.reset_required: set[str] = set()          # accounts that must set a new password first
         self.sessions: dict[str, tuple[str, str]] = {}  # session -> (account, client)
+        self.refresh: dict[str, tuple[str, str]] = {}   # 1.3.0: refresh token -> (account, client)
+        self.purged: set[str] = set()                   # 1.3.0: accounts whose refresh tokens were forgotten
+        self.last_refresh: str | None = None            # the refresh token the newest sign-in gave
         self.contract = ContractSystem(
             system="signin", event_prefix="sgn", deployment_id=deployment_id or "signin-dep-0001",
             business_unit="sign_ins", health=self.health,
@@ -142,6 +148,16 @@ class SignInApp:
             switch=self._reset, state=lambda account: account in self.reset_required,
             eligible=lambda account: account in ACCOUNTS and account != ADMIN, protected_targets=(ADMIN,),
             reversal="cancel_reset", reversal_description="Accept the account's current credentials again."))
+        # 1.3.0 (agent contract 1.5.0, decision D74): a change with no undo, once its reversible step holds.
+        self.contract.add_action(TargetedAction(
+            name="purge_sessions", kind="purge", target_type="account", target_format="identifier",
+            target_description="one demo account, named in the request",
+            description="Forget every refresh token of one account: it signs in again with its password.",
+            disruption=4, switch=self._purge, state=lambda account: account in self.purged,
+            eligible=lambda account: account in ACCOUNTS and account != ADMIN, protected_targets=(ADMIN,),
+            permanent_reason="The refresh tokens are destroyed, not set aside: none can be given back, so every "
+                             "device signs in again.",
+            requires="end_sessions"))
         self.contract.new_run()
 
     # ----- the controls -----
@@ -172,6 +188,13 @@ class SignInApp:
                     del self.sessions[session]
             else:
                 self.held.discard(account)
+
+    def _purge(self, on: bool, account: str, parameters: dict[str, int]) -> None:
+        with self.lock:
+            if on:
+                self.purged.add(account)
+                for token in [key for key, (user, _) in self.refresh.items() if user == account]:
+                    del self.refresh[token]
 
     def _reset(self, on: bool, account: str, parameters: dict[str, int]) -> None:
         with self.lock:
@@ -213,7 +236,32 @@ class SignInApp:
                 self.sessions[session] = (user, client)
                 while len(self.sessions) > 500:
                     self.sessions.pop(next(iter(self.sessions)))
+                self.last_refresh = "ref-" + secrets.token_hex(8)
+                self.refresh[self.last_refresh] = (user, client)
+                while len(self.refresh) > 500:
+                    self.refresh.pop(next(iter(self.refresh)))
             return ("allowed" if ok else "denied"), session
+
+    def renew(self, token: str, client: str) -> tuple[str, str | None]:
+        """1.3.0: a refresh token for a new session, recorded as a standard `login` event with method `refresh`:
+        refused for a blocked client, a disabled or held account, or a token the app doesn't hold (never issued, or
+        forgotten by `purge_sessions`)."""
+        with self.lock:
+            self.contract.sweep()
+            found = self.refresh.get(token)
+            user = found[0] if found else None
+            reason = ("blocked" if client in self.blocked else "unknown_token" if user is None
+                      else "disabled" if user in self.disabled else "held" if user in self.held else None)
+            ok = reason is None
+            self.signed_in += ok
+            self.contract.record("login", "web", "allowed" if ok else "denied", user=user, address=client,
+                                 method="refresh", reason=reason)
+            self.contract.count("logins", outcome="allowed" if ok else "denied")
+            if not ok or user is None:
+                return "denied", None
+            session = "ses-" + secrets.token_hex(8)
+            self.sessions[session] = (user, client)
+            return "allowed", session
 
     def use_session(self, session: str, client: str) -> str:
         """Whether a session still lets its account in: `allowed` or `denied`. Never recorded."""
@@ -255,6 +303,8 @@ class SignInApp:
             self.held.clear()
             self.reset_required.clear()
             self.sessions.clear()
+            self.refresh.clear()
+            self.purged.clear()
             self.passwords = dict(ACCOUNTS)
             return self.contract.new_run()
 
@@ -264,6 +314,7 @@ class SignInApp:
             return {"run_id": self.contract.run_id, "limits": dict(self.limits), "disabled": sorted(self.disabled),
                     "blocked": sorted(self.blocked), "held": sorted(self.held),
                     "reset_required": sorted(self.reset_required), "sessions": len(self.sessions),
+                    "refresh_tokens": len(self.refresh), "purged": sorted(self.purged),
                     "signed_in": self.signed_in}
 
 
@@ -308,7 +359,18 @@ def web_handler(app: SignInApp) -> type[BaseHTTPRequestHandler]:
                 except (ValueError, KeyError, TypeError):
                     self._answer(400, {"error": "Send a user and a password."})
                     return
-                outcome, session = app.attempt(user, password, self._client())
+                with app.lock:
+                    outcome, session = app.attempt(user, password, self._client())
+                    refresh = app.last_refresh if session else None
+                self._answer(200 if outcome == "allowed" else 401,
+                             {"outcome": outcome, **({"session": session, "refresh": refresh} if session else {})})
+            elif self.path == "/refresh":
+                try:
+                    token = str(json.loads(body)["refresh"])[:40]
+                except (ValueError, KeyError, TypeError):
+                    self._answer(400, {"error": "Send a refresh token."})
+                    return
+                outcome, session = app.renew(token, self._client())
                 self._answer(200 if outcome == "allowed" else 401,
                              {"outcome": outcome, **({"session": session} if session else {})})
             elif self.path == "/session":

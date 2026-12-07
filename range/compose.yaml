@@ -16,6 +16,10 @@ services:
       # How the agent attaches (its plan's Q18d): the agent contract, on this loopback port. A label
       # never lets the agent act; a person's review does.
       bounded-response.attach: "contract:8785"
+      # 1.2.0: the agent's container-level controls (its decision D80) may restart this service, only after a
+      # person approves it, through a fixed docker command on this computer's engine. Its manifest offers no
+      # pause or disconnect: the range is one service, and either would cut off its own contract.
+      bounded-response.container: "control"
     environment:
       # Ordinary work: on unless RANGE_TRAFFIC=off, one activity every RANGE_TRAFFIC_INTERVAL seconds (1-60).
       RANGE_TRAFFIC: ${RANGE_TRAFFIC:-on}
