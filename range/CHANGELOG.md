@@ -1,5 +1,17 @@
 # Changelog
 
+## range-v1.2.0 (2026-12-06)
+
+A MINOR release for the agent's task OPT-7 (its decision D74): agent contract 1.5.0 through the vendored
+`contract_kit`, and three changes with no undo. Every earlier action, target, event and field is unchanged.
+
+- **Added** `purge_quarantined_file` (kind `purge`, once `quarantine_file` holds), `rotate_key` (kind
+  `rotate_credential`, once `revoke_key` holds) and `purge_sessions` (kind `purge`, once `end_sessions` holds): no
+  reversal, each with its `permanent_reason` and the targets it never takes. A purged file is refused for good
+  (`purged`); a rotated key works only for its owning app from its own address (`rotated`); a purged account's
+  remembered sign-ins are refused (`purged`), and it signs in with its password.
+- `verify.py` checks them in all three modes.
+
 ## range-v1.1.0 (2026-12-02)
 
 A MINOR release for the agent's task SPEED-2 (its decision D72): agent contract 1.4.0 through the vendored

@@ -49,6 +49,10 @@ FORWARD = {"rate_limit_logins": ("rate_limit", "lift_login_limit", ("127.0.0.1",
            "quarantine_file": ("quarantine_file", "release_file", ()),
            "isolate_host": ("isolate_host", "reconnect_host", ("monitor",))}
 TEMPORARY = {"rate_limit_logins": 3600, "block_client": 3600, "end_sessions": 900}
+# 1.2.0 (agent contract 1.5.0, decision D74): three changes with no undo, each after its reversible step.
+PERMANENT = {"purge_quarantined_file": ("purge", "quarantine_file", ()),
+             "rotate_key": ("rotate_credential", "revoke_key", ("key-monitor",)),
+             "purge_sessions": ("purge", "end_sessions", ("admin", "svc-monitor"))}
 
 
 def check(name: str, passed: bool, detail: str = "") -> None:
@@ -126,8 +130,8 @@ def latest(client: Client) -> int:
 
 def verify_reads(client: Client) -> str:
     status, ready = client.get("/ready")
-    check("ready answers contract 1.4.0 for the range", status == 200 and ready.get("system") == "range"
-          and ready.get("contract_version") == "1.4.0", str(ready)[:200])
+    check("ready answers contract 1.5.0 for the range", status == 200 and ready.get("system") == "range"
+          and ready.get("contract_version") == "1.5.0", str(ready)[:200])
     contract_kit.check(ready, "ready")
     began = time.monotonic()
     status, page = client.get(f"/events?after={latest(client)}&limit=1&wait=1")  # 1.1.0: contract 1.4.0's waiting read
@@ -141,7 +145,13 @@ def verify_reads(client: Client) -> str:
           all(name in actions and actions[name]["kind"] == kind and actions[name]["reversal"] == reversal
               and tuple(actions[name].get("protected_targets") or ()) == protected
               for name, (kind, reversal, protected) in FORWARD.items())
-          and len([item for item in caps["actions"] if item["kind"] != "reversal"]) == len(FORWARD), str(actions)[:300])
+          and len([item for item in caps["actions"] if item["kind"] != "reversal"]) == len(FORWARD) + len(PERMANENT),
+          str(actions)[:300])
+    check("and the three permanent ones: no reversal, their reason and the reversible step each requires (1.2.0)",
+          all(name in actions and actions[name]["kind"] == kind and actions[name]["reversal"] is None
+              and bool(actions[name].get("permanent_reason")) and actions[name].get("requires") == step
+              and tuple(actions[name].get("protected_targets") or ()) == protected
+              for name, (kind, step, protected) in PERMANENT.items()), str(actions)[:300])
     check("temporary actions say their longest duration",
           all(actions[name].get("max_duration_seconds") == seconds for name, seconds in TEMPORARY.items()))
     check("capabilities list every event type and counter of the contract",
@@ -220,6 +230,43 @@ def verify_controls(client: Client, run_id: str, act: Callable[[str, tuple, dict
         status, lifted = client.post(f"/controls/{FORWARD[name][1]}", {"operation_id": operation(), "target": target,
                                                                        "run_id": run_id})
         check(f"{FORWARD[name][1]} lifts it", status == 200 and lifted.get("in_effect") is False, str(lifted)[:200])
+
+
+def verify_permanent(client: Client, run_id: str, act: Callable[[str, tuple, dict], dict[str, Any]] | None) -> None:
+    """1.2.0: each permanent action is refused until its reversible step holds on the same target, then applies,
+    holds and shows in /controls; with `act`, what it stops is refused for good, even once the step is lifted."""
+    targets = {"purge_quarantined_file": "budget-2027.xlsx", "rotate_key": "key-deploy", "purge_sessions": "erin"}
+    for name, target in targets.items():
+        status, refused = client.control(name, target, run_id)
+        check(f"{name} waits for {PERMANENT[name][1]}", status == 200 and (refused.get("status"), refused.get("reason"))
+              == ("refused", "required_step_not_in_effect") and refused.get("control_event_id") is None, str(refused)[:200])
+        client.control(PERMANENT[name][1], target, run_id)
+        status, applied = client.control(name, target, run_id)
+        again = client.control(name, target, run_id)[1]
+        check(f"{name} applies on {target} once its step holds, and holds", status == 200
+              and (applied.get("status"), applied.get("in_effect")) == ("applied", True)
+              and again.get("status") == "already_in_effect", str(applied)[:200])
+        reversal = FORWARD[PERMANENT[name][1]][1]
+        client.post(f"/controls/{reversal}", {"operation_id": operation(), "target": target, "run_id": run_id})
+    held = client.get("/controls")[1]["controls"]
+    check("/controls reads every one back in effect after its step was lifted", all(any(
+        item["target"] == target and item["in_effect"] for item in held[name].get("targets", []))
+        for name, target in targets.items()), str(held)[:300])
+    if act is None:
+        return
+    stopped = {
+        "a purged file's read": act("files_op", ("ws-5", "erin", "office", "finance", "read"),
+                                    {"file": "budget-2027.xlsx"}),
+        "a rotated key's old secret, from elsewhere": act("token", ("key-deploy", "203.0.113.9", "used"),
+                                                          {"scope": "deploy:write", "app": "deployer"}),
+        "a purged account's remembered sign-in": act("login", ("erin", "192.0.2.15"), {"ok": True, "method": "token"}),
+    }
+    for what, event in stopped.items():
+        check(f"refused for good: {what}", event["outcome"] == "denied"
+              and event["detail"].get("reason") in ("purged", "rotated"), str(event)[:200])
+    check("the owner's new key and a password sign-in still work",
+          act("token", ("key-deploy", "192.0.2.31", "used"), {"scope": "deploy:write", "app": "deployer"})["outcome"]
+          == "allowed" and act("login", ("erin", "192.0.2.15"), {"ok": True})["outcome"] == "allowed")
 
 
 def verify_faults(client: Client, run_id: str, arm: Callable[[str], Any], lost_checked: bool) -> None:
@@ -445,6 +492,7 @@ def run_here(over_http: bool) -> None:
     company.reset()
     run_id = verify_reads(client)
     verify_controls(client, run_id, acting(company))
+    verify_permanent(client, run_id, acting(company))
     verify_faults(client, run_id, company.arm, lost_checked=True)
     if not over_http:
         verify_expiry(client, company, clock, run_id)
@@ -478,6 +526,7 @@ def run_in_docker() -> None:
                                                                  "Content-Type": "application/json"})
         urllib.request.urlopen(request, timeout=10).read()
     verify_controls(client, run_id, None)
+    verify_permanent(client, run_id, None)
     verify_faults(client, run_id, arm, lost_checked=True)
 
 
