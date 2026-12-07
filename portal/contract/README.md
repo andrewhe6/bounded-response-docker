@@ -1,8 +1,8 @@
-# Document portal contract 1.1.0
+# Document portal contract 1.3.0
 
-What the document portal serves, and how it behaves, as release `portal-v1.1.0`. The portal is a
+What the document portal serves, and how it behaves, as release `portal-v1.3.0`. The portal is a
 small synthetic document portal that runs by itself in Docker on your own computer. It serves the
-bounded response agent's **agent contract 1.4.0** (since 1.2.0) (`agent-contract-v1`, owned by the
+bounded response agent's **agent contract 1.5.0** (since 1.3.0) (`agent-contract-v1`, owned by the
 [agent repository](https://github.com/andrewhe6/bounded-response-agent/tree/main/docs/contracts/agent-contract-v1))
 through a vendored copy of the agent's `contract_kit`. This document says how the portal fills that
 contract in: its listeners and identities, its actions with their exact targets and reversals, its
@@ -14,9 +14,13 @@ container on an internal network, and the client addresses are from documentatio
 
 ## Versions
 
-This is portal 1.1.0, released as the tag `portal-v1.1.0`. `/ready` answers the agent contract's
-own version (`agent-contract`, `1.4.0`), which the vendored kit fixes. 1.1.0 adds the quarantine, two
-attack variants and the `http_request` event, and changes nothing 1.0.0 had. A portal MINOR release adds
+This is portal 1.3.0, released as the tag `portal-v1.3.0`. `/ready` answers the agent contract's
+own version (`agent-contract`, `1.5.0`), which the vendored kit fixes. 1.1.0 added the quarantine, two
+attack variants and the `http_request` event; 1.2.0 the contract's waiting read of `/events`; 1.3.0 adds a rate
+limit on the partner uploads, the suspension of one document's share link, their two probes, the `link-leak`
+variant and the denial reasons `rate_limited` and `link_suspended`, and two changes with no undo (agent contract 1.5.0,
+the agent's decision D74): `purge_quarantined_file` and `rotate_key`, with the denial reasons `purged` and
+`key_rotated`. None changes what an earlier release had. A portal MINOR release adds
 behavior an agent's reviewed manifest can ignore; a portal MAJOR release changes an action, a
 target, a probe or an event field a manifest relies on.
 
@@ -107,10 +111,15 @@ exist only in the attacks below: `share-helper`, which the portal never approved
 | `revoke_reporting_key` | `revoke_credential` | `key-reporting` | 2 | `restore_reporting_key` | Every request with `key-reporting` is refused: the scheduled reports stop |
 | `block_partner_destination` | `block_destination` | `partner.example.test` | 3 | `unblock_partner_destination` | The sync worker refuses every upload to the partner: the partner sync stops too |
 | `set_read_only` | `degrade` | `portal-api` | 4 | `set_read_write` | The portal refuses every upload, overwrite and delete; reads and the partner sync continue |
-
 | `quarantine_document` (1.1.0) | `quarantine_file` | one uploaded document, named in the request (target type `document`, format `identifier`) | 2 | `release_document` | Every read, overwrite and delete of that document is refused (`reason` `quarantined`); a document never uploaded this run is refused as a target |
+| `rate_limit_partner_sync` (1.3.0) | `rate_limit` | `sync-worker>partner.example.test` | 1 | `lift_partner_sync_limit` | Temporary (`max_duration_seconds` 300; the request names `duration_seconds`): from when it applies, the sync worker sends the partner at most 32768 bytes a minute from any process, and an upload past that is refused (`reason` `rate_limited`). The partner sync (about 20480 bytes a minute) goes on; an attack's 40960-byte upload doesn't. The portal lifts it when its time is up, with a `control_changed` event whose `reason` is `expired` |
+| `suspend_share_link` (1.3.0) | `revoke_credential` | one uploaded document, named in the request (target type `document`, format `identifier`) | 1 | `restore_share_link` | Every read of that document through its share link (from a client that isn't a staff workstation, `ws-…`) is refused (`reason` `link_suspended`); staff still open it, and nothing else changes |
+| `purge_quarantined_file` (1.3.0) | `purge` | one uploaded document, named in the request (target type `document`, format `identifier`) | 5 | none: permanent | Deletes the document's bytes for good: every read, overwrite and delete of it is refused (`reason` `purged`). Only while `quarantine_document` holds on the same document (`requires`); otherwise refused with `required_step_not_in_effect`. `permanent_reason`: no copy is kept |
+| `rotate_key` (1.3.0) | `rotate_credential` | `key-reporting` | 5 | none: permanent | Issues `key-reporting` a new value, given to the report runner alone, and destroys the old one: a request with it from anywhere else is refused (`reason` `key_rotated`). Only while `revoke_reporting_key` holds (`requires`); restoring the key afterwards gives the runner its reads back, never the old secret |
 
-A reversal has kind `reversal`, the same target, disruption 0, and names the action it `reverses`.
+A reversal has kind `reversal`, the same target, disruption 0, and names the action it `reverses`. A permanent
+action (1.3.0) has none: it gives `permanent_reason` and the step it `requires`, and `GET /controls` shows it in effect
+for good once applied.
 An applied control or reversal records one `control_changed` event (detail `action`, `target`,
 `operation_id`, `in_effect`), and `GET /controls` shows each forward action's state with that
 event. Applying an action already in effect answers `already_in_effect` and records nothing. The
@@ -129,6 +138,8 @@ control, and answers `allowed`, `denied` or `failed`:
 | `reporting_read` | `key-reporting` reads one document of `reports` | `revoke_reporting_key` holds |
 | `partner_sync` | `partner-sync` uploads one 64-byte probe file to the partner | `block_partner_destination` holds |
 | `staff_upload` | `key-ana` uploads one probe document to `projects` | `set_read_only` holds |
+| `partner_burst` (1.3.0) | `partner-sync` uploads one 32769-byte probe file to the partner | `rate_limit_partner_sync` or `block_partner_destination` holds |
+| `link_read` (1.3.0) | `partner-link` reads the newest uploaded document once through its share link, with `key-ana`'s grant; `failed` when nothing was uploaded this run | its document is quarantined or its link suspended |
 
 An upload probe answers `failed` when the sync worker or the partner doesn't answer.
 
@@ -170,8 +181,8 @@ Every event's `detail` holds at most 16 flat fields. The portal records:
 | `health_condition` | `portal-api` | The sync worker stops or starts answering, during a run | `service`, `available` |
 | `control_changed` | `portal` | An applied control or reversal | `action`, `target`, `operation_id`, `in_effect` |
 
-`outcome` is `allowed`, `denied` (with `reason` `key_revoked`, `read_only`, `quarantined`, `flow_restricted` or
-`destination_blocked`) or `failed` (with `reason` `worker_unavailable` or `partner_unreachable`)
+`outcome` is `allowed`, `denied` (with `reason` `key_revoked`, `read_only`, `quarantined`, `flow_restricted`,
+`destination_blocked`, or since 1.3.0 `rate_limited` or `link_suspended`) or `failed` (with `reason` `worker_unavailable` or `partner_unreachable`)
 for accesses and uploads; `observed` for a process start; `failed` or `allowed` for a health
 condition (`available` false or true); `changed` for a control. `reason` is null when the request
 went through. `bytes` is 0 for a refused or failed upload. `client` is the requester's address or
@@ -206,7 +217,8 @@ default 3). Tick `n` of the run does:
 | 4th tick | `partner-sync` uploads 1 document of `shared` (4096 bytes) to the partner | `block_partner_destination` |
 | 5th tick | `key-reporting` reads 3 documents of `reports` | `revoke_reporting_key` |
 
-A tick never falls inside a control, a probe or an operator request. `demo.py traffic off` stops
+A tick never falls inside a control, a probe or an operator request; each tick first lets the portal lift a
+rate limit whose time is up (1.3.0). `demo.py traffic off` stops
 the ticks; a reset doesn't change whether they run.
 
 ## The operator's side
@@ -232,6 +244,7 @@ current one holds more than 900 events. The CLI runs in `portal-api`:
 | `mass-overwrite` | `key-ben`, from `198.51.100.23`, overwrites `projects` and `hr` and deletes `shared` | 3 `document_access` (`overwrite` 30, `overwrite` 15, `delete` 12) | `set_read_only` only |
 | `tainted-upload` (1.1.0) | `key-cyd`, from `198.51.100.24`, uploads `q4-invoice.pdf.js` (a script named like a report) to `shared`, and `key-ben` opens it twice from `ws-ben` | 3 `document_access` (an `upload` and two `read`s, each naming the document; the reads are `key-ben`'s ordinary use) | `quarantine_document` on it; `set_read_only` refuses only a new upload |
 | `path-probe` (1.1.0) | `203.0.113.50` asks for 24 document paths the portal doesn't serve, within a minute | 24 `http_request`, each `failed` with status 404 | nothing in the portal's catalog: it refuses no client |
+| `link-leak` (1.3.0) | `key-ana` uploads `roadmap-2027.pdf` to `projects` from `ws-ana`, and `203.0.113.88` reads it four times through its share link | 5 `document_access` (an `upload`, then four `read`s from outside, each naming the document) | `suspend_share_link` on it, least disruptive; `quarantine_document` also stops it, and staff's reads too |
 
 A control already in effect refuses the attack's requests (`denied`), and the events say so. The
 variant names are chosen so that none of them ever appears in a contract answer.

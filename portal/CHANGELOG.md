@@ -3,6 +3,23 @@
 Releases are tagged `portal-vMAJOR.MINOR.PATCH`. A change to an action, a target, a probe or an event
 field an agent's reviewed manifest relies on bumps MAJOR ([contract/](contract/README.md)).
 
+## portal-v1.3.0 (2026-12-06)
+
+A MINOR release for the agent's area OPT (tasks OPT-2b and OPT-7, its decision D74): agent contract 1.5.0 through the
+vendored `contract_kit`, two more controls with their reversals and two changes with no undo. Every earlier action,
+target, probe, event and field is unchanged.
+
+- **Added** `rate_limit_partner_sync` on `sync-worker>partner.example.test` (temporary, at most 300 seconds;
+  reversal `lift_partner_sync_limit`): at most 32768 bytes a minute to the partner, past which an upload is refused
+  (`rate_limited`); the portal lifts it itself.
+- **Added** `suspend_share_link` on one uploaded document (reversal `restore_share_link`): reads through its share
+  link are refused (`link_suspended`); staff on their workstations still open it.
+- **Added** `purge_quarantined_file` (kind `purge`, once `quarantine_document` holds) and `rotate_key` (kind
+  `rotate_credential` on `key-reporting`, once `revoke_reporting_key` holds): no reversal, each with its
+  `permanent_reason`; the denial reasons `purged` and `key_rotated`.
+- **Added** the probes `partner_burst` and `link_read`, the `link-leak` attack variant, and `verify.py`'s groups for
+  them in all three modes.
+
 ## portal-v1.2.0 (2026-12-02)
 
 A MINOR release for the agent's task SPEED-2 (its decision D72): agent contract 1.4.0 through the vendored

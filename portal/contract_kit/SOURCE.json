@@ -1,12 +1,12 @@
 {
   "source": "bounded-response-agent",
   "path": "contract_kit",
-  "commit": "6dda87b7adbe4a43591fd55cce768231c7182c5e",
+  "commit": "0c45fd2c2ea1ebfd19a36c51cdfcd4152a5cb558",
   "files": {
-    "__init__.py": "ef4acbaded8fd9bc52589b70f86a4e6589c073e741e949a52cd834a116bad0aa",
+    "__init__.py": "92022182ec46c233625b47ac27c8718e2e76c40113b2350e25c1ab7f12eb8d6e",
     "exec_control.py": "77956d08c1f0bba61540bbc6169dd3ea6477427763d0208db7127fe3a6695087",
     "listener.py": "ae07471e08a1b102f343843b67dd939a7ee84ac89beba616a069a3263ea73b12",
-    "schemas/capabilities.schema.json": "32b57fe9a78112b8dbad2dfbd5c7c1ae00d2dca6eb17b1b2b9877f55d409cc24",
+    "schemas/capabilities.schema.json": "73b2e24f4511ae03349a4fd32910a22aed6e49d268ac3cb6c70b85d4ae3e6560",
     "schemas/control-request.schema.json": "bf3e1fb8d78c515f328997fc5829325e1636fc6e080d42c048b06ed8e63ff9fc",
     "schemas/control-result.schema.json": "ab46e8d53c4196b02f632ccc1ceab1d2eaada44e06e9c8bf1930c4bb31cf1d4d",
     "schemas/controls.schema.json": "26a6389e5e0068b053f57dec62afe0d0d016e1d39abb0fac0922b980cf77a369",
@@ -18,7 +18,7 @@
     "schemas/probe-request.schema.json": "8155c32cab21d19a1c5ade942c333fafa22eddc7145bb27484a424db1f4bbc97",
     "schemas/probe-result.schema.json": "f22b432b2dc3c8e0d2c4972c9a6840295de7a5b0f772ada406021b3fd4ebde95",
     "schemas/ready.schema.json": "bb2374d78c1a7b72cb3fcc98ec06814c98143306bd0a52a9fbd03b6fe4b1cfa7",
-    "system.py": "cc8d0f4c3beb8be7560d33693a3be640dc0ea7c655a846a3fb61017ce00091ec",
+    "system.py": "e7e9bb68b06ebdfb4fd684bfe334d709c6de58843dcf752274fd06699580c7ea",
     "validate.py": "065bf0569f906e815429cae901f1ea78a16424afe5b26e869a34e3d16f357e71"
   }
 }
