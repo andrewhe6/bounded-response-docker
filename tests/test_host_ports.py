@@ -1,6 +1,6 @@
 """Host ports: loopback only, and no two apps (or the agent) ever share one.
 
-This was a CI step of the orders workflow until CI was dropped; it now runs
+This was a CI step until CI was dropped; it now runs
 offline with the rest of tests/. The parser is deliberately narrow: a `ports:`
 entry it can't read with certainty fails the test instead of being skipped.
 
@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APPS = ("warehouse", "orders", "portal", "signin", "authlog", "range")
+APPS = ("warehouse", "portal", "signin", "authlog", "range")
 # 8000 is the agent's dashboard. The warehouse lab owns 8765 (read API), 8766
 # (control API), 8767 (its operator console) and 8769 (its agent-contract
 # adapter, 3.2.0); the document portal owns 8775 (the agent contract's reads),
