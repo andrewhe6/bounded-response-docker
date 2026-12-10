@@ -1,11 +1,14 @@
 # bounded-response-docker
 
-The applications for the Bounded Response Agent course project, one folder
-each. Every app runs in Docker on your own machine, produces evidence, and
-accepts a few fixed controls. None of them contains an agent or a model; the
-agent lives in the separate
-[bounded-response-agent](https://github.com/andrewhe6/bounded-response-agent)
-repository and uses each app only through its contract and configuration.
+Demo systems for
+[Bounded Response](https://github.com/andrewhe6/bounded-response-agent), one
+folder each. **They are optional.** Bounded Response installs and runs without
+this repository: its built-in demo (`bounded-agent demo`) needs neither Docker
+nor a clone of this one, and it attaches to your own Docker Compose apps. These
+labs are for trying every part of it on systems built for that, with synthetic
+data: each runs in Docker on your own machine, produces evidence, and accepts a
+few fixed controls. None of them contains an agent or a model; Bounded Response
+uses each one only through its contract and configuration.
 
 | Folder | App | Status | Release tags |
 | --- | --- | --- | --- |
