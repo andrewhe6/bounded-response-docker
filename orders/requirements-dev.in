@@ -1,3 +1,0 @@
-# Lint for the test image only (P1.4e); never installed in the runtime image.
-# requirements-dev.txt is generated from this file; see README.md, "Dependencies".
-ruff==0.17.4

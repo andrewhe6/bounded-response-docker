@@ -1,6 +1,0 @@
-# Runtime dependencies of the orders image (P1.4b). Starlette and uvicorn match
-# the agent repository's pins; psycopg 3 talks to PostgreSQL.
-# requirements.txt is generated from this file; see README.md, "Dependencies".
-starlette==1.7.0
-uvicorn==0.54.0
-psycopg[binary]==3.3.8

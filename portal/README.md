@@ -133,7 +133,7 @@ the opt-in for the agent's read-only view of their Docker runtime.
 
 ## More documentation
 
-- [contract/README.md](contract/README.md): the portal's contract 1.1.0
+- [contract/README.md](contract/README.md): the portal's contract 1.3.0
 - [CHANGELOG.md](CHANGELOG.md)
 - The agent contract and `contract_kit`: the
   [agent repository](https://github.com/andrewhe6/bounded-response-agent)'s

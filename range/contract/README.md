@@ -1,4 +1,4 @@
-# The attack range's contract, `range-1.0.0`
+# The attack range's contract, `range-1.2.1`
 
 The attack range is a synthetic company in one container, built so that one Compose project exercises every
 part of the bounded response agent's loop: attach, map, detect, investigate, respond, judge, act and follow up.

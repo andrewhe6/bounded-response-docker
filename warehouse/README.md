@@ -48,18 +48,22 @@ inside the `orders` container. Notes for agent developers are in the agent
 repository's
 [docs/systems/warehouse.md](https://github.com/andrewhe6/bounded-response-agent/blob/main/docs/systems/warehouse.md).
 
-**Contract version.** This lab implements API version 3.2.0
-(`warehouse-v3.2.0`): seven services, a run at boot, ambient business traffic
+**Contract version.** This lab implements API version 3.5.0
+(`warehouse-v3.5.0`): seven services, a run at boot, ambient business traffic
 metered on `GET /components`, labeled counters of all work with modeled bytes on
 `GET /metrics` (3.1.0), and the `stager`, `drop`, `compromise` and `siphon`
 attacks, on top of version 2's six response controls with their reversals and
-the `restart_order_service` repair; 3.2.0 adds the agent-contract adapter below
-and its scoped identity. Run the agent against the lab tag its README pins.
+the `restart_order_service` repair. 3.2.0 adds the agent-contract adapter below
+and its scoped identity, 3.3.0 the `masquerade` activity, 3.4.0 a read of the
+adapter's `/events` that waits, and 3.5.0 a flow rate limit, an export's
+quarantine and ended sessions, each with its reversal, and a wipe with none
+(`GET /more-controls`). [CHANGELOG.md](CHANGELOG.md) has the detail. Run the
+agent against the lab tag its README pins.
 
 **Through the agent's own contract (3.2.0).** The agent can also reach this lab
 through its generic contract connector. Start the lab with the adapter, an
-optional eighth service that serves the agent's contract 1.0.0 over this API on
-`127.0.0.1:8769` (or `WAREHOUSE_ADAPTER_PORT`):
+optional eighth service that serves the agent's contract 1.5.0 (1.0.0 when it
+came in 3.2.0) over this API on `127.0.0.1:8769` (or `WAREHOUSE_ADAPTER_PORT`):
 
 ```powershell
 docker compose --profile agent-contract up -d --build --wait --wait-timeout 120
